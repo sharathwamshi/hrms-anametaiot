@@ -7,7 +7,6 @@ import Loader from "../components/Loader";
 import LeaveBalanceSummary from "../components/LeaveBalanceSummary";
 import LeaveBalancePreview from "../components/LeaveBalancePreview";
 import LeaveDurationSelector from "../components/LeaveDurationSelector";
-import LeaveReasonPreview from "../components/LeaveReasonPreview";
 import ManagerLeaveDashboard from "../components/ManagerLeaveDashboard";
 import { useAuth } from "../context/AuthContext";
 import { ROLES } from "../config/roles";
@@ -271,7 +270,7 @@ export default function Leave() {
                 {pageApprovals.map((r) => (
                   <tr key={r.id}>
                     <td>{r.employee_name}</td><td>{r.employee_code}</td><td>{r.leave_type}</td><td>{r.start_date}</td><td>{r.end_date}</td><td>{r.days}</td>
-                    <td><LeaveReasonPreview reason={r.reason} /></td>
+                    <td className="leave-approval-reason-cell">{r.reason || "—"}</td>
                     <td><div style={{ display: "flex", gap: 6 }}>
                       <button className="btn btn-sm btn-success" disabled={busyRequestId === r.id} onClick={() => decide(r.id, "approved")}>Approve</button>
                       <button className="btn btn-sm btn-danger" disabled={busyRequestId === r.id} onClick={() => decide(r.id, "rejected")}>Reject</button>

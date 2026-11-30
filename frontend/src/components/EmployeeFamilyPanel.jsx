@@ -1,5 +1,8 @@
 import { useEffect, useState } from "react";
 import client from "../api/client";
+import { isValidFamilyPhone, sanitizeFamilyPhone } from "../utils/familyMemberPhone.js";
+
+const PHONE_ERROR = "Phone number must contain exactly 10 digits (0-9).";
 
 const EMPTY_MEMBER = {
   name: "",
@@ -18,6 +21,7 @@ export default function EmployeeFamilyPanel({ employeeId, canEdit = true }) {
   const [loading, setLoading] = useState(true);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
+  const [phoneError, setPhoneError] = useState("");
 
   const load = async () => {
     setLoading(true);
@@ -37,8 +41,13 @@ export default function EmployeeFamilyPanel({ employeeId, canEdit = true }) {
 
   const submit = async (event) => {
     event.preventDefault();
-    setBusy(true);
     setError("");
+    if (!isValidFamilyPhone(form.phone) || phoneError) {
+      setPhoneError(PHONE_ERROR);
+      return;
+    }
+    setPhoneError("");
+    setBusy(true);
     try {
       const params = employeeId ? { user_id: employeeId } : undefined;
       if (editingId) {
@@ -48,6 +57,7 @@ export default function EmployeeFamilyPanel({ employeeId, canEdit = true }) {
       }
       setForm(EMPTY_MEMBER);
       setEditingId(null);
+      setPhoneError("");
       setFormOpen(false);
       await load();
     } catch (err) {
@@ -71,26 +81,57 @@ export default function EmployeeFamilyPanel({ employeeId, canEdit = true }) {
   const edit = (member) => {
     setEditingId(member.id);
     setFormOpen(true);
+    const digits = sanitizeFamilyPhone(member.phone || "");
+    const phone = digits.slice(0, 10);
     setForm({
       name: member.name,
       relationship: member.relationship,
       date_of_birth: member.date_of_birth || "",
-      phone: member.phone || "",
+      phone,
       is_emergency_contact: member.is_emergency_contact,
       notes: member.notes || "",
     });
+    setPhoneError(
+      digits.length > 10 || !isValidFamilyPhone(phone) ? PHONE_ERROR : "",
+    );
   };
 
   const addFamilyMember = () => {
     setEditingId(null);
     setForm(EMPTY_MEMBER);
+    setPhoneError("");
     setFormOpen(true);
   };
 
   const cancelEdit = () => {
     setEditingId(null);
     setForm(EMPTY_MEMBER);
+    setPhoneError("");
     setFormOpen(false);
+  };
+
+  const changePhone = (rawValue) => {
+    const digits = sanitizeFamilyPhone(rawValue);
+    setForm((current) => ({ ...current, phone: digits.slice(0, 10) }));
+    setPhoneError(
+      digits.length > 10 || (rawValue.length > 0 && !isValidFamilyPhone(digits))
+        ? PHONE_ERROR
+        : "",
+    );
+  };
+
+  const pastePhone = (event) => {
+    event.preventDefault();
+    const pasted = event.clipboardData.getData("text");
+    const digits = sanitizeFamilyPhone(pasted);
+    if (digits.length > 10) {
+      setPhoneError(PHONE_ERROR);
+      return;
+    }
+    setForm((current) => ({ ...current, phone: digits }));
+    setPhoneError(
+      pasted.length > 0 && !isValidFamilyPhone(digits) ? PHONE_ERROR : "",
+    );
   };
 
   return (
@@ -145,8 +186,25 @@ export default function EmployeeFamilyPanel({ employeeId, canEdit = true }) {
               <input type="date" value={form.date_of_birth} onChange={(event) => setForm({ ...form, date_of_birth: event.target.value })} />
             </div>
             <div className="form-field">
-              <label>Phone (optional)</label>
-              <input maxLength={30} value={form.phone} onChange={(event) => setForm({ ...form, phone: event.target.value })} />
+              <label htmlFor={`family-phone-${employeeId || "me"}`}>Phone number (10 digits)</label>
+              <input
+                id={`family-phone-${employeeId || "me"}`}
+                className="family-member-phone-input"
+                type="tel"
+                inputMode="numeric"
+                autoComplete="tel-national"
+                maxLength={10}
+                value={form.phone}
+                aria-invalid={Boolean(phoneError)}
+                aria-describedby={phoneError ? `family-phone-error-${employeeId || "me"}` : undefined}
+                onChange={(event) => changePhone(event.target.value)}
+                onPaste={pastePhone}
+              />
+              {phoneError && (
+                <small id={`family-phone-error-${employeeId || "me"}`} className="family-member-phone-error" role="alert">
+                  {phoneError}
+                </small>
+              )}
             </div>
           </div>
           <div className="form-field">
