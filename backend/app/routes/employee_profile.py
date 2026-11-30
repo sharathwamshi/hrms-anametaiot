@@ -28,7 +28,7 @@ FAMILY_FIELDS = {
     "name": (150, False),
     "relationship": (100, False),
     "date_of_birth": (None, True),
-    "phone": (30, True),
+    "phone": (None, False),
     "is_emergency_contact": (None, True),
     "notes": (500, True),
 }
@@ -218,6 +218,16 @@ def _family_payload(payload, partial=False):
         raise ValueError(f"Unsupported family-member field(s): {', '.join(sorted(unknown))}.")
     values = {}
     for field, (limit, optional) in FAMILY_FIELDS.items():
+        if field == "phone":
+            if field not in payload:
+                if not partial:
+                    raise ValueError("Phone number must contain exactly 10 digits (0-9).")
+                continue
+            phone = payload[field]
+            if not isinstance(phone, str) or not re.fullmatch(r"[0-9]{10}", phone):
+                raise ValueError("Phone number must contain exactly 10 digits (0-9).")
+            values[field] = phone
+            continue
         if field not in payload:
             if not partial and not optional:
                 raise ValueError(f"{field.replace('_', ' ').title()} is required.")

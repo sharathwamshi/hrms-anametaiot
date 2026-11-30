@@ -96,19 +96,68 @@ with app.app_context():
     response = client.patch("/api/profile/me", headers=employee_headers, json={"uan": "123456789012"})
     check("self-service rejects UAN updates", response.status_code == 400)
 
+    family_member_payload = {
+        "name": "Family Member",
+        "relationship": "Parent",
+        "date_of_birth": "1960-01-02",
+        "is_emergency_contact": True,
+    }
+    invalid_family_phones = (
+        "",
+        "987654321",
+        "98765432101",
+        "98765abc10",
+        "98765@3210",
+        "98765 3210",
+        "98765.4321",
+        "-987654321",
+        9876543210,
+    )
+    for phone in invalid_family_phones:
+        response = client.post(
+            "/api/profile/family",
+            headers=employee_headers,
+            json={**family_member_payload, "phone": phone},
+        )
+        check(
+            f"family phone rejects {phone!r}",
+            response.status_code == 400
+            and response.get_json()["message"] == "Phone number must contain exactly 10 digits (0-9).",
+        )
+
     response = client.post(
         "/api/profile/family",
         headers=employee_headers,
-        json={
-            "name": "Family Member",
-            "relationship": "Parent",
-            "date_of_birth": "1960-01-02",
-            "phone": "+1 555 0100",
-            "is_emergency_contact": True,
-        },
+        json=family_member_payload,
+    )
+    check("family phone is required", response.status_code == 400)
+
+    response = client.post(
+        "/api/profile/family",
+        headers=employee_headers,
+        json={**family_member_payload, "phone": "0987654321"},
     )
     check("employee adds family member", response.status_code == 201)
     family_member_id = response.get_json()["id"]
+    check("family phone remains a string including its leading zero", response.get_json()["phone"] == "0987654321")
+    response = client.put(
+        f"/api/profile/family/{family_member_id}",
+        headers=employee_headers,
+        json={"phone": "9876543210"},
+    )
+    check("family update accepts 9876543210", response.status_code == 200 and response.get_json()["phone"] == "9876543210")
+    response = client.put(
+        f"/api/profile/family/{family_member_id}",
+        headers=employee_headers,
+        json={"phone": "98765432101"},
+    )
+    check("family update rejects an invalid phone", response.status_code == 400)
+    response = client.put(
+        f"/api/profile/family/{family_member_id}",
+        headers=employee_headers,
+        json={"phone": "0123456789"},
+    )
+    check("family update accepts a valid 10-digit string", response.status_code == 200 and response.get_json()["phone"] == "0123456789")
     response = client.put(
         f"/api/profile/family/{family_member_id}",
         headers=outsider_headers,

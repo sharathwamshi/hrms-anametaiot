@@ -499,6 +499,13 @@
 .leave-approvals-table th:nth-child(6) { width: 7%; }
 .leave-approvals-table th:nth-child(7) { width: 22%; }
 .leave-approvals-table th:nth-child(8) { width: 15%; }
+.leave-approvals-table td.leave-approval-reason-cell {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  word-break: break-word;
+  text-align: left;
+  vertical-align: top;
+}
 
 .quick-attendance-positioner {
   position: fixed;
@@ -2897,6 +2904,7 @@ table.data-table {
 
 .dashboard-filter-row { justify-content: flex-end; margin-bottom: -9px; }
 .dashboard-detail { padding-top: 3px; }
+.manager-employee-attendance-trend { scroll-margin-top: calc(var(--topbar-height) + 12px); }
 .dashboard-section-heading { display: flex; justify-content: space-between; align-items: center; gap: 12px; }
 .dashboard-section-heading h2 { font-size: 20px; }
 .dashboard-section-heading p { margin: 4px 0 0; color: var(--color-text-muted); font-size: 12px; }
@@ -3337,6 +3345,8 @@ table.data-table {
 .table-pagination select { padding: 5px 7px; border: 1px solid var(--color-border); border-radius: 6px; background: #fff; }
 .leave-reason-preview { overflow-wrap: anywhere; }
 .leave-reason-toggle { padding: 0; border: 0; background: none; color: var(--color-primary-700); cursor: pointer; white-space: nowrap; }
+.family-member-phone-input[aria-invalid="true"] { border-color: #b42318; }
+.family-member-phone-error { display: block; margin-top: 4px; color: #b42318; font-size: 12px; }
 
 .announcement-feed-card {
   min-width: 0;

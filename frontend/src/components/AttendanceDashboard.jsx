@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { Link } from "react-router-dom";
 import {
   CartesianGrid,
@@ -298,6 +298,8 @@ function EmployeeDetail({ employee, from, to, policy, onClose }) {
   const [payload, setPayload] = useState(null);
   const [error, setError] = useState("");
   const [loading, setLoading] = useState(true);
+  const attendanceTrendRef = useRef(null);
+  const hasScrolledToDetails = useRef(false);
 
   useEffect(() => {
     let active = true;
@@ -312,6 +314,12 @@ function EmployeeDetail({ employee, from, to, policy, onClose }) {
 
     return () => { active = false; };
   }, [employee, range.from, range.to]);
+
+  useEffect(() => {
+    if (loading || error || !payload || hasScrolledToDetails.current) return;
+    hasScrolledToDetails.current = true;
+    attendanceTrendRef.current?.scrollIntoView({ behavior: "smooth", block: "start" });
+  }, [loading, error, payload]);
 
   if (loading) return <div className="card"><Loader /></div>;
   if (error) return <div className="login-error" role="alert">{error}</div>;
@@ -340,7 +348,7 @@ function EmployeeDetail({ employee, from, to, policy, onClose }) {
         <MetricCard label="Average Check-In" value={formatMinutes(metrics.averageCheckIn)} />
         <MetricCard label="Average Check-Out" value={formatMinutes(metrics.averageCheckOut)} color="green" />
       </div>
-      <div className="card">
+      <div ref={attendanceTrendRef} className="card manager-employee-attendance-trend">
         <div className="card-title-row"><div><h3>Attendance Trend</h3><span className="muted" style={{ fontSize: 12 }}>{formatDate(range.from)} – {formatDate(range.to)} · {formatPercent(metrics.attendancePct)} attendance</span></div></div>
         <AttendanceChart trend={trend} />
       </div>
