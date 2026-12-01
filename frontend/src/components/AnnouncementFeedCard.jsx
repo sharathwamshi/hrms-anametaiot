@@ -34,6 +34,7 @@ export default function AnnouncementFeedCard({ announcements, loading, error }) 
                   {announcement.kind === "birthday" && <span aria-label="Birthday" title="Birthday">🎂</span>}
                   <strong>{announcement.title}</strong>
                 </div>
+                {announcement.kind === "poll" && <span className="poll-feed-badge">POLL</span>}
                 {announcement.kind !== "birthday" && announcement.priority !== "normal" && (
                   <span className={`announcement-priority-badge ${announcement.priority}`}>
                     {announcement.priority}
@@ -61,7 +62,9 @@ export default function AnnouncementFeedCard({ announcements, loading, error }) 
               )}
               <p>{announcement.message}</p>
               <div className="announcement-feed-meta">
-                {announcement.kind === "birthday" ? "Automatic birthday announcement" : (
+                {announcement.kind === "poll" ? (
+                  <>Closes: {localTime(announcement.end_at || announcement.expires_at)}</>
+                ) : announcement.kind === "birthday" ? "Automatic birthday announcement" : (
                   <>From: {announcement.author_name}
                     {announcement.author_designation
                       ? ` — ${announcement.author_designation}`
@@ -72,6 +75,9 @@ export default function AnnouncementFeedCard({ announcements, loading, error }) 
                 )}
                 {announcement.publish_at && <> · {localTime(announcement.publish_at)}</>}
               </div>
+              {announcement.kind === "poll" && (
+                <Link to="/announcements?tab=polls" className="btn btn-outline btn-sm">View Poll</Link>
+              )}
             </article>
           ))}
         </div>

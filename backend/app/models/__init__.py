@@ -26,6 +26,7 @@ from app.models.mocktest import (
     MockTestAssignment, MockTestAnswer, MockTestResult,
 )
 from app.models.misc import Announcement, Asset
+from app.models.poll import Poll, PollOption, PollVote, PollRound
 from app.models.notification import AttendanceNotificationSettings, AttendanceReminderRun
 from app.models.resignation import (
     ResignationPolicy, ResignationRequest, ResignationDateRevision, ResignationRouting,
@@ -56,6 +57,7 @@ __all__ = [
     "TopicLibrary", "MockTestTemplate", "MockTestQuestion",
     "MockTestAssignment", "MockTestAnswer", "MockTestResult",
     "Announcement", "Asset",
+    "Poll", "PollOption", "PollVote", "PollRound",
     "ResignationPolicy", "ResignationRequest", "ResignationDateRevision", "ResignationRouting",
     "ResignationEvent", "ResignationChecklistItem",
 ]

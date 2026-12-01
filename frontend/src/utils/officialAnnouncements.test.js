@@ -119,6 +119,18 @@ test("dashboard selection prioritizes birthdays and newest official posts", () =
   );
 });
 
+test("dashboard selection supports active poll announcements", () => {
+  const now = new Date("2026-04-04T06:30:00.000Z");
+  const poll = {
+    id: 8,
+    kind: "poll",
+    status: "active",
+    publish_at: "2026-04-04T06:00:00.000Z",
+    expires_at: "2026-04-05T06:00:00.000Z",
+  };
+  assert.deepEqual(selectDashboardAnnouncements([poll], now), [poll]);
+});
+
 test("announcements sort newest publication first regardless of priority", () => {
   const sorted = sortAnnouncementsByPublication([
     { id: 1, priority: "urgent", publish_at: "2026-11-25T04:00:00Z" },

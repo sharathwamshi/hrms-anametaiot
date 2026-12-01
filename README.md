@@ -64,6 +64,30 @@ For an existing database, run:
 
 to extend the existing announcements table for audience targeting, scheduling, expiry, and soft deletion. Announcements can optionally have no expiry and remain visible until archived. Legacy announcement records and their audience visibility are preserved. Birthday feeds use Asia/Kolkata dates; February 29 birthdays are observed on March 1 in non-leap years and are generated dynamically without storing birthday announcement rows.
 
+For poll management on an existing database, run:
+
+`mysql -u root anametaiot_hrms < backend/migration_poll_management.sql`
+
+This adds poll, option, and vote tables linked to existing users. The unique poll/user constraint prevents duplicate votes; poll options with votes cannot be removed.
+
+For an existing poll installation, add scheduled publishing with:
+
+`mysql -u root anametaiot_hrms < backend/migration_poll_scheduling.sql`
+
+Poll end dates can be left empty by selecting **No Expiry Date**; those polls remain open until an administrator closes them. Scheduled polls are published by the protected internal endpoint and are also activated on poll-list/dashboard reads:
+
+```cron
+* * * * * curl --fail --silent --show-error -X POST http://127.0.0.1:5000/api/polls/internal/publish-scheduled -H "X-Internal-Secret: YOUR_INTERNAL_TASK_SECRET"
+```
+
+Configure the cron job with the same protected `INTERNAL_TASK_SECRET` as the application. Schedule and poll times use the existing Asia/Kolkata input convention and are stored as UTC timestamps. Poll management uses server-side title/status filtering and pagination; administrators can export the complete result set, including individual responses, as a PDF.
+
+To enable republishing closed polls while retaining round-by-round results, run:
+
+`mysql -u root anametaiot_hrms < backend/migration_poll_rounds.sql`
+
+Existing votes are assigned to round 1; each subsequent republish archives the prior poll/options/eligibility snapshot and starts a new vote round.
+
 For the leave-management redesign, apply `migration_leave_redesign.sql` once to each existing database before deploying the updated application. It adds leave duration, classification, and reminder-acknowledgement columns and maps legacy Earned/Annual Leave to Paid Leave without deleting leave requests or balances. Untouched legacy default allocations are normalized to 6 Paid, 0 Casual, and 0 Sick days; used days and manager-customized allocations are preserved. The application cannot load leave requests or balances against an older schema.
 
 
