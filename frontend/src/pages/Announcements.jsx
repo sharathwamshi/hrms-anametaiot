@@ -1,7 +1,9 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
+import { useSearchParams } from "react-router-dom";
 import client from "../api/client";
 import AppLayout from "../components/AppLayout";
 import Loader from "../components/Loader";
+import PollsPanel from "../components/PollsPanel";
 import { useAuth } from "../context/AuthContext";
 import { ROLES } from "../config/roles";
 import {
@@ -82,6 +84,18 @@ function displayTime(value) {
 export default function Announcements() {
   const { user } = useAuth();
   const canManage = user.role !== ROLES.EMPLOYEE;
+  const canManagePolls = [
+    ROLES.MANAGER,
+    ROLES.FINANCE_ACCOUNTS,
+    ROLES.SUPER_ADMIN,
+    ROLES.HR_OPERATIONS,
+  ].includes(user.role);
+  const [searchParams, setSearchParams] = useSearchParams();
+  const activeTab = searchParams.get("tab") === "polls"
+    ? "polls"
+    : searchParams.get("tab") === "manage" && canManagePolls
+      ? "manage"
+      : "announcements";
   const [items, setItems] = useState([]);
   const [directory, setDirectory] = useState({ users: [], roles: [], departments: [] });
   const [loading, setLoading] = useState(true);
@@ -253,6 +267,37 @@ export default function Announcements() {
       subtitle="Company updates, important notices and team celebrations."
     >
       <section className="card announcement-history-card">
+        <nav className="announcement-tabs" aria-label="Announcement sections">
+          <button
+            type="button"
+            className={activeTab === "announcements" ? "active" : ""}
+            onClick={() => setSearchParams({})}
+          >
+            All Announcements
+          </button>
+          <button
+            type="button"
+            className={activeTab === "polls" ? "active" : ""}
+            onClick={() => setSearchParams({ tab: "polls" })}
+          >
+            Polls
+          </button>
+          {canManagePolls && (
+            <button
+              type="button"
+              className={activeTab === "manage" ? "active" : ""}
+              onClick={() => setSearchParams({ tab: "manage" })}
+            >
+              Poll Management
+            </button>
+          )}
+        </nav>
+        {activeTab === "polls" ? (
+          <PollsPanel mode="vote" />
+        ) : activeTab === "manage" ? (
+          <PollsPanel mode="manage" />
+        ) : (
+          <>
         <div className="card-title-row announcement-history-header">
           <div>
             <h3>Announcements</h3>
@@ -333,8 +378,8 @@ export default function Announcements() {
                                 <button type="button" className="btn btn-outline btn-sm" onClick={() => deleteAnnouncement(announcement)}>Archive</button>
                               </div>
                             )}
-                          </>
-                        )}
+          </>
+        )}
                         {announcement.kind === "birthday" && (
                           <>
                             <p className="announcement-history-message">{announcement.message}</p>
@@ -354,6 +399,8 @@ export default function Announcements() {
             ))}
           </div>
         )}
+                  </>
+                )}
       </section>
 
       {showForm && (

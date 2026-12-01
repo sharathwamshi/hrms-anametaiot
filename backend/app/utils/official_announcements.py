@@ -4,6 +4,7 @@ from zoneinfo import ZoneInfo
 from sqlalchemy import or_
 
 from app.models import Announcement, Department, User
+from app.utils.polls import dashboard_polls
 from app.roles import ALL_ROLES, ROLE_LABELS
 
 
@@ -329,6 +330,7 @@ def dashboard_announcements(user, limit=2):
         for row in rows
         if audience_applies(announcement_audiences(row), user)
     ]
+    official_items.extend(dashboard_polls(user, current))
     return _select_dashboard_announcements(
         official_items,
         _birthday_announcements_at(current),

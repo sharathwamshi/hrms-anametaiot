@@ -52,6 +52,7 @@ def create_app(config_class=Config):
     from app.routes.vendors import bp as vendors_bp
     from app.routes.dashboard import bp as dashboard_bp
     from app.routes.announcements import bp as announcements_bp
+    from app.routes.polls import bp as polls_bp
     from app.routes.misc import bp as misc_bp
     from app.routes.notifications import bp as notifications_bp
     from app.routes.exports import bp as exports_bp
@@ -72,6 +73,7 @@ def create_app(config_class=Config):
     app.register_blueprint(vendors_bp)
     app.register_blueprint(dashboard_bp)
     app.register_blueprint(announcements_bp)
+    app.register_blueprint(polls_bp)
     app.register_blueprint(misc_bp)
     app.register_blueprint(notifications_bp)
     app.register_blueprint(exports_bp)
