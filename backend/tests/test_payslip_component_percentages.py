@@ -1,0 +1,129 @@
+import io
+
+import pdfplumber
+
+from app import create_app
+from app.extensions import db
+from app.models import Payslip, SalaryStructure, SalaryTemplate, User
+from app.roles import EMPLOYEE, FINANCE_ACCOUNTS
+from app.utils.reference_payslip_pdf import generate_reference_payslip_pdf
+from config import Config
+
+
+def test_payslip_edit_data_includes_configured_component_percentages():
+    class TestConfig(Config):
+        SQLALCHEMY_DATABASE_URI = "sqlite:///:memory:"
+        SQLALCHEMY_TRACK_MODIFICATIONS = False
+        TESTING = True
+        JWT_SECRET_KEY = "test-jwt-secret-key-for-component-rates"
+
+    app = create_app(TestConfig)
+    with app.app_context():
+        db.create_all()
+        try:
+            finance = User(
+                employee_code="FIN-01",
+                full_name="Finance User",
+                email="finance-rates@test.com",
+                role=FINANCE_ACCOUNTS,
+                company_name="Acknowledger First Pvt Ltd",
+            )
+            finance.set_password("test-password")
+            employee = User(
+                employee_code="EMP-01",
+                full_name="Payslip Employee",
+                email="employee-rates@test.com",
+                role=EMPLOYEE,
+                company_name="Acknowledger First Pvt Ltd",
+            )
+            employee.set_password("test-password")
+            db.session.add_all([finance, employee])
+            db.session.flush()
+
+            salary_template = SalaryTemplate(
+                name="Configured Rates",
+                company_name=employee.company_name,
+                basic_pct=50,
+                hra_pct=20,
+                special_allowance_pct=20,
+                other_allowance_pct=10,
+                employee_pf_rate_pct=12,
+                employer_pf_rate_pct=12,
+                employer_pf_flat=9500,
+            )
+            db.session.add(salary_template)
+            db.session.flush()
+            db.session.add(SalaryStructure(
+                user_id=employee.id,
+                salary_template_id=salary_template.id,
+                annual_ctc=800000,
+                employee_overrides={
+                    "component_percentages": {"basic_pct": 55},
+                    "employee_pf_rate_pct": 8,
+                    "employer_pf_rate_pct": 10,
+                },
+            ))
+            payslip = Payslip(
+                user_id=employee.id,
+                month=12,
+                year=2026,
+                company_name=employee.company_name,
+                employee_info={"full_name": employee.full_name},
+                earnings=[],
+                deductions=[],
+                total_working_days=31,
+                total_paid_days=31,
+            )
+            db.session.add(payslip)
+            db.session.commit()
+
+            client = app.test_client()
+            login = client.post(
+                "/api/auth/login",
+                json={"email": finance.email, "password": "test-password"},
+            )
+            assert login.status_code == 200
+            response = client.get(
+                f"/api/payroll/payslip/{payslip.id}",
+                headers={"Authorization": f"Bearer {login.get_json()['access_token']}"},
+            )
+
+            assert response.status_code == 200
+            percentages = response.get_json()["employee_info"]["salary_component_percentages"]
+            assert percentages["basic salary"] == {"percentage": 55, "basis": "monthly CTC"}
+            assert percentages["hra"] == {"percentage": 20, "basis": "monthly CTC"}
+            assert percentages["employee pf"] == {"percentage": 8, "basis": "Basic Salary"}
+            assert percentages["employer pf"] == {"percentage": 10, "basis": "Basic Salary"}
+
+            from app.routes.payroll import _preview_payload_for_user
+
+            preview = _preview_payload_for_user(employee, 12, 2026)
+            employer_pf = next(item for item in preview["deductions"] if item["name"] == "Employer PF")
+            assert employer_pf["amount"] == 3666.67
+
+            pdf = io.BytesIO()
+            generate_reference_payslip_pdf(
+                pdf,
+                template=preview["template_snapshot"],
+                employee_info=preview["employee_info"],
+                month=preview["month"],
+                year=preview["year"],
+                earnings=preview["earnings"],
+                deductions=preview["deductions"],
+                days_present=0,
+                days_on_leave=0,
+                lop_days=0,
+                total_working_days=31,
+                total_paid_days=31,
+                gross_earnings=preview["gross_earnings"],
+                total_deductions=preview["total_deductions"],
+                net_pay=preview["net_pay"],
+            )
+            with pdfplumber.open(pdf) as document:
+                text = document.pages[0].extract_text() or ""
+            assert "Employer PF" in text
+            assert "10%" in text and "of Basic" in text
+            assert "3,666.67" not in text
+        finally:
+            db.session.remove()
+            db.drop_all()

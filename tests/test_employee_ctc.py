@@ -139,6 +139,54 @@ class EmployeeCtcTests(unittest.TestCase):
                     ).get_json(),
                 )
 
+    def test_manager_can_set_ctc_and_shift_when_onboarding_direct_reports(self):
+        shifts = ("08:00-17:00", "09:30-18:30")
+        for index, shift in enumerate(shifts, start=1):
+            with self.subTest(shift=shift):
+                response = self.create_employee(
+                    "manager",
+                    employee_code=f"MCTC{index}",
+                    email=f"manager-created-{index}@test.com",
+                    manager_id=self.hr.id,
+                    annual_ctc=600000 * index,
+                    work_shift=shift,
+                )
+                self.assertEqual(response.status_code, 201)
+                employee_id = response.get_json()["id"]
+                employee = db.session.get(User, employee_id)
+                self.assertEqual(employee.manager_id, self.manager.id)
+                self.assertEqual(employee.work_shift, shift)
+                self.assertEqual(response.get_json()["work_shift"], shift)
+                self.assertEqual(
+                    SalaryStructure.query.filter_by(user_id=employee_id).one().annual_ctc,
+                    Decimal(f"{600000 * index}.00"),
+                )
+
+                self.assertEqual(
+                    self.client.get(
+                        f"/api/employees/{employee_id}/compensation",
+                        headers=self.headers["manager"],
+                    ).status_code,
+                    403,
+                )
+                self.assertEqual(
+                    self.client.put(
+                        f"/api/employees/{employee_id}",
+                        headers=self.headers["manager"],
+                        json={"annual_ctc": 900000},
+                    ).status_code,
+                    403,
+                )
+
+    def test_employee_creation_rejects_unsupported_shift(self):
+        response = self.create_employee(
+            employee_code="BADSHIFT",
+            email="badshift@test.com",
+            work_shift="07:00-16:00",
+        )
+        self.assertEqual(response.status_code, 400)
+        self.assertIsNone(User.query.filter_by(employee_code="BADSHIFT").first())
+
     def test_creation_without_ctc_and_zero_ctc_are_supported(self):
         omitted = self.create_employee()
         self.assertEqual(omitted.status_code, 201)
@@ -243,7 +291,7 @@ class EmployeeCtcTests(unittest.TestCase):
         )
 
     def test_unauthorized_roles_cannot_read_or_change_ctc(self):
-        for role in ("manager", "finance", "employee"):
+        for role in ("finance", "employee"):
             with self.subTest(role=role):
                 read = self.client.get(
                     f"/api/employees/{self.employee.id}/compensation",
@@ -263,6 +311,18 @@ class EmployeeCtcTests(unittest.TestCase):
                 self.assertEqual(read.status_code, 403)
                 self.assertEqual(update.status_code, 403)
                 self.assertEqual(create.status_code, 403)
+
+        manager_read = self.client.get(
+            f"/api/employees/{self.employee.id}/compensation",
+            headers=self.headers["manager"],
+        )
+        manager_update = self.client.put(
+            f"/api/employees/{self.employee.id}",
+            headers=self.headers["manager"],
+            json={"annual_ctc": 700000},
+        )
+        self.assertEqual(manager_read.status_code, 403)
+        self.assertEqual(manager_update.status_code, 403)
 
         self.assertIsNone(
             SalaryStructure.query.filter_by(user_id=self.employee.id).first()

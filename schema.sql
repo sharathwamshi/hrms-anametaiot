@@ -47,6 +47,8 @@ CREATE TABLE users (
 	department_id INTEGER, 
 	manager_id INTEGER, 
 	date_of_joining DATE, 
+	work_shift VARCHAR(20),
+	work_shift_buffer_minutes INTEGER,
 	avatar_url VARCHAR(255), 
 	is_active BOOL, 
 	employment_status VARCHAR(30) NOT NULL DEFAULT 'active',

@@ -49,6 +49,8 @@ class User(db.Model):
     manager = db.relationship("User", remote_side=[id], foreign_keys=[manager_id], backref="direct_reports")
 
     date_of_joining = db.Column(db.Date)
+    work_shift = db.Column(db.String(20), nullable=True)
+    work_shift_buffer_minutes = db.Column(db.Integer, nullable=True)
     avatar_url = db.Column(db.String(255))
     is_active = db.Column(db.Boolean, default=True)
 
@@ -105,6 +107,8 @@ class User(db.Model):
             "manager_id": self.manager_id,
             "manager_name": self.manager.full_name if self.manager else None,
             "date_of_joining": self.date_of_joining.isoformat() if self.date_of_joining else None,
+            "work_shift": self.work_shift,
+            "work_shift_buffer_minutes": self.work_shift_buffer_minutes,
             "avatar_url": self.avatar_url,
             "is_active": self.is_active,
             "employment_status": self.employment_status or "active",

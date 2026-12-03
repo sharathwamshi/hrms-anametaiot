@@ -14,6 +14,12 @@ import { DESIGNATION_OPTIONS } from "../config/employeeOptions";
 import ManagerSelector from "./ManagerSelector";
 import { PAYROLL_COMPANIES } from "../config/companies";
 
+const WORK_SHIFT_LABELS = {
+  "08:00-17:00": "8:00 AM to 5:00 PM",
+  "09:30-18:30": "9:30 AM to 6:30 PM",
+};
+const EARLY_WORK_SHIFT = "08:00-17:00";
+
 export default function EmployeeDetailModal({ employeeId, onClose, onChanged }) {
   const { user } = useAuth();
   const isSuperAdmin = user.role === ROLES.SUPER_ADMIN;
@@ -76,6 +82,10 @@ export default function EmployeeDetailModal({ employeeId, onClose, onChanged }) 
       role: snapRes.data.employee.role,
       company_name: snapRes.data.employee.company_name || PAYROLL_COMPANIES[1],
       manager_id: snapRes.data.employee.manager_id ? String(snapRes.data.employee.manager_id) : "",
+      work_shift: snapRes.data.employee.work_shift || "",
+      work_shift_buffer_minutes: String(
+        snapRes.data.employee.work_shift_buffer_minutes ?? 15,
+      ),
       ...ctcFormValue,
     });
 
@@ -131,6 +141,11 @@ export default function EmployeeDetailModal({ employeeId, onClose, onChanged }) 
       }
     } else {
       delete payload.annual_ctc;
+    }
+    if (form.work_shift === EARLY_WORK_SHIFT) {
+      payload.work_shift_buffer_minutes = Number(form.work_shift_buffer_minutes || 15);
+    } else {
+      delete payload.work_shift_buffer_minutes;
     }
     try {
       await client.put(`/employees/${employeeId}`, payload);
@@ -382,6 +397,15 @@ export default function EmployeeDetailModal({ employeeId, onClose, onChanged }) 
               <div><span className="muted">Phone</span><div>{emp.phone || "—"}</div></div>
               <div><span className="muted">Designation</span><div>{emp.designation || "—"}</div></div>
               <div><span className="muted">Company</span><div>{emp.company_name || PAYROLL_COMPANIES[1]}</div></div>
+              <div>
+                <span className="muted">Shift</span>
+                <div>{WORK_SHIFT_LABELS[emp.work_shift] || "—"}</div>
+                {emp.work_shift === EARLY_WORK_SHIFT && (
+                  <div className="muted" style={{ marginTop: 3 }}>
+                    On-time buffer: {emp.work_shift_buffer_minutes ?? 15} minutes
+                  </div>
+                )}
+              </div>
               <div><span className="muted">Manager</span><div>{emp.manager_name || "—"}</div></div>
               {canManageCtc && ctcLoaded && (
                 <div><span className="muted">Annual CTC</span><div>{form.annual_ctc === "" ? "—" : `₹${Number(form.annual_ctc).toLocaleString("en-IN", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`}</div></div>
@@ -430,6 +454,44 @@ export default function EmployeeDetailModal({ employeeId, onClose, onChanged }) 
                   >
                     {PAYROLL_COMPANIES.map((company) => <option key={company}>{company}</option>)}
                   </select>
+                </div>
+              )}
+              {canManage && (
+                <div className="form-grid">
+                  <div className="form-field">
+                    <label htmlFor={`edit-employee-shift-${employeeId}`}>Employee Shift</label>
+                    <select
+                      id={`edit-employee-shift-${employeeId}`}
+                      value={form.work_shift}
+                      onChange={(event) => setForm({
+                        ...form,
+                        work_shift: event.target.value,
+                        work_shift_buffer_minutes: event.target.value === EARLY_WORK_SHIFT
+                          ? form.work_shift_buffer_minutes || "15"
+                          : "",
+                      })}
+                    >
+                      <option value="">No shift assigned</option>
+                      {Object.entries(WORK_SHIFT_LABELS).map(([value, label]) => (
+                        <option key={value} value={value}>{label}</option>
+                      ))}
+                    </select>
+                  </div>
+                  {form.work_shift === EARLY_WORK_SHIFT && (
+                    <div className="form-field">
+                      <label htmlFor={`edit-employee-shift-buffer-${employeeId}`}>On-time arrival buffer</label>
+                      <select
+                        id={`edit-employee-shift-buffer-${employeeId}`}
+                        value={form.work_shift_buffer_minutes}
+                        onChange={(event) => setForm({ ...form, work_shift_buffer_minutes: event.target.value })}
+                      >
+                        {[5, 10, 15].map((minutes) => (
+                          <option key={minutes} value={minutes}>{minutes} minutes</option>
+                        ))}
+                      </select>
+                      <small className="muted">Clock-ins after the buffer are marked Late.</small>
+                    </div>
+                  )}
                 </div>
               )}
               {canManageCtc && ctcLoaded && (

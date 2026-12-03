@@ -113,7 +113,7 @@ def _draw_logo(c, template, x, y, width, height):
 
 def _component_table(
     c, x, top, width, title, entries, total, primary, accent, *,
-    variant="plain", max_height=235,
+    variant="plain", max_height=235, salary_component_percentages=None,
 ):
     entries = entries or []
     header_height, total_height = 26, 22
@@ -182,9 +182,23 @@ def _component_table(
             max_lines=3,
         )
         c.setFont("Helvetica", 7)
-        _draw_amount(c, x + label_width + value_width - 5, text_y, item.get("amount"), size=6.5)
-        _draw_amount(c, x + label_width + value_width * 2 - 5, text_y, item.get("ytd"), size=6.5)
-        _draw_amount(c, x + width - 8, text_y, item.get("mtd"), size=6.5)
+        is_employer_pf = (
+            title == "DEDUCTIONS"
+            and str(item.get("name") or "").strip().casefold() in {"employer pf", "employer provident fund"}
+        )
+        employer_pf_rate = (salary_component_percentages or {}).get("employer pf")
+        if is_employer_pf and employer_pf_rate and employer_pf_rate.get("percentage") is not None:
+            rate = float(employer_pf_rate["percentage"])
+            c.setFont("Helvetica", 5.5)
+            c.drawRightString(x + label_width + value_width - 5, text_y, f"{rate:g}% of Basic")
+        else:
+            _draw_amount(c, x + label_width + value_width - 5, text_y, item.get("amount"), size=6.5)
+            _draw_amount(c, x + label_width + value_width * 2 - 5, text_y, item.get("ytd"), size=6.5)
+            _draw_amount(c, x + width - 8, text_y, item.get("mtd"), size=6.5)
+        if is_employer_pf and employer_pf_rate and employer_pf_rate.get("percentage") is not None:
+            c.setFont("Helvetica", 5.5)
+            c.drawRightString(x + label_width + value_width * 2 - 5, text_y, "--")
+            c.drawRightString(x + width - 8, text_y, "--")
         y = row_bottom
 
     c.setFillColor(colors.HexColor("#E8F0F5") if variant == "acknowledger" else (
@@ -341,44 +355,32 @@ def _draw_acknowledger_header(c, template, month, year):
 def _draw_vkalpa_header(c, template, month, year):
     primary = _hex(template.get("primary_color"), "#073568")
     accent = _hex(template.get("accent_color"), "#F5C400")
-    _draw_logo(c, template, 18, PAGE_HEIGHT - 145, 153, 125)
+    header_path = _logo_path({"logo_path": "assets/payslip_templates/vkalpa_payslip_header.png"})
+    if not header_path or not os.path.isfile(header_path):
+        raise FileNotFoundError("Vkalpa payslip header artwork is missing")
+    image = ImageReader(header_path)
+    image_width, image_height = image.getSize()
+    scale = PAGE_WIDTH / image_width
+    header_height = image_height * scale
+    c.drawImage(
+        image, 0, PAGE_HEIGHT - header_height,
+        width=PAGE_WIDTH, height=header_height, mask="auto",
+    )
+
     c.setFillColor(primary)
-    c.setFont("Helvetica-Bold", 23)
-    c.drawString(177, PAGE_HEIGHT - 55, "Vkalpa")
-    c.drawString(177, PAGE_HEIGHT - 81, "Innovations")
-    _draw_wrapped(c, template.get("address"), 178, PAGE_HEIGHT - 103, 210, font="Helvetica-Bold", size=7.1, leading=9, max_lines=4)
-    c.setFillColor(primary)
-    p = c.beginPath()
-    p.moveTo(404, PAGE_HEIGHT)
-    p.lineTo(PAGE_WIDTH, PAGE_HEIGHT)
-    p.lineTo(PAGE_WIDTH, PAGE_HEIGHT - 140)
-    p.lineTo(449, PAGE_HEIGHT - 140)
-    p.lineTo(377, PAGE_HEIGHT - 56)
-    p.close()
-    c.drawPath(p, fill=1, stroke=0)
-    c.setFillColor(accent)
-    p = c.beginPath()
-    p.moveTo(382, PAGE_HEIGHT)
-    p.lineTo(406, PAGE_HEIGHT)
-    p.lineTo(368, PAGE_HEIGHT - 55)
-    p.close()
-    c.drawPath(p, fill=1, stroke=0)
-    c.setFillColor(colors.HexColor("#F0F4F7"))
-    c.roundRect(16, PAGE_HEIGHT - 181, 345, 53, 12, fill=1, stroke=0)
-    c.setFillColor(primary)
-    c.setFont("Helvetica-Bold", 24)
-    c.drawString(40, PAGE_HEIGHT - 163, "PAYSLIP")
-    c.setFont("Helvetica-Bold", 8)
-    c.drawString(42, PAGE_HEIGHT - 176, f"FOR THE MONTH OF {MONTHS[month].upper()}")
-    c.setFillColor(primary)
-    c.roundRect(351, PAGE_HEIGHT - 181, PAGE_WIDTH - 367, 53, 12, fill=1, stroke=0)
+    c.setFont("Helvetica-Bold", 9.5)
+    c.drawString(
+        181 * scale, PAGE_HEIGHT - 721 * scale,
+        f"FOR THE MONTH OF {MONTHS[month].upper()}",
+    )
     c.setFillColor(colors.white)
-    c.setFont("Helvetica", 8)
-    c.drawString(365, PAGE_HEIGHT - 151, "PAY PERIOD")
-    c.setFont("Helvetica-Bold", 9)
+    c.setFont("Helvetica-Bold", 10)
     last_day = calendar.monthrange(year, month)[1]
-    c.drawString(365, PAGE_HEIGHT - 167, f"01 {MONTHS[month][:3]} {year} - {last_day:02d} {MONTHS[month][:3]} {year}")
-    return primary, accent
+    c.drawString(
+        1205 * scale, PAGE_HEIGHT - 705 * scale,
+        f"01 {MONTHS[month][:3]} {year} - {last_day:02d} {MONTHS[month][:3]} {year}",
+    )
+    return primary, accent, header_height
 
 
 def generate_reference_payslip_pdf(
@@ -403,9 +405,9 @@ def generate_reference_payslip_pdf(
         details_top = PAGE_HEIGHT - 238
         tables_top = details_top - 150
     elif layout == "vkalpa_innovations":
-        primary, accent = _draw_vkalpa_header(c, template, month, year)
+        primary, accent, header_height = _draw_vkalpa_header(c, template, month, year)
         variant = "vkalpa"
-        details_top = PAGE_HEIGHT - 197
+        details_top = PAGE_HEIGHT - header_height - 18
         tables_top = details_top - 150
     else:
         raise ValueError(f"Unknown payslip layout: {layout}")
@@ -427,6 +429,7 @@ def generate_reference_payslip_pdf(
     deductions_bottom = _component_table(
         c, 20 + table_width + gap, tables_top, table_width, "DEDUCTIONS", deductions, total_deductions,
         primary, accent, variant=variant,
+        salary_component_percentages=(employee_info or {}).get("salary_component_percentages"),
     )
     table_bottom = min(earnings_bottom, deductions_bottom)
     words = number_to_words_inr(net_pay)
