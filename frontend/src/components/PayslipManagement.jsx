@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { useLocation, useNavigate, useParams } from "react-router-dom";
 import client from "../api/client";
 import AppLayout from "./AppLayout";
@@ -32,6 +32,24 @@ const inputStyle = { border: "1px solid var(--color-border)", borderRadius: 6, p
 const amount = (value) => Number(value || 0).toLocaleString("en-IN", { minimumFractionDigits: 2, maximumFractionDigits: 2 });
 const emptyComponents = (labels) => labels.map((name) => ({ name, amount: 0 }));
 const isArrearsComponent = (component) => String(component.name || "").startsWith("Arrears - ");
+const COMPONENT_PERCENTAGE_ALIASES = {
+  "basic pay": "basic salary",
+  "house rent allowance": "hra",
+  "other earnings": "other allowance",
+  "employee provident fund": "employee pf",
+  "provident fund": "employee pf",
+  "provident fund (pf)": "employee pf",
+  pf: "employee pf",
+  "employer provident fund": "employer pf",
+};
+
+function componentPercentage(employeeInfo, componentName) {
+  const componentKey = String(componentName || "").trim().toLowerCase().replace(/\s+/g, " ");
+  const key = COMPONENT_PERCENTAGE_ALIASES[componentKey] || componentKey;
+  const rate = employeeInfo?.salary_component_percentages?.[key];
+  if (!rate || rate.percentage == null) return null;
+  return `${Number(rate.percentage)}% of ${rate.basis}`;
+}
 
 function emptyDraft(month, year) {
   return {
@@ -68,6 +86,7 @@ export default function PayslipManagement({
   const navigate = useNavigate();
   const location = useLocation();
   const { payslipId } = useParams();
+  const lopDaysInputRef = useRef(null);
   const savedTemplateReturn = location.state?.returnTo;
   const isReturningToSavedTemplates = (
     savedTemplateReturn?.pathname === "/payroll"
@@ -934,6 +953,7 @@ export default function PayslipManagement({
                     <div className="form-field">
                       <label>Absent Days (LOP)</label>
                       <input
+                        ref={lopDaysInputRef}
                         type="number"
                         min="0"
                         max={draft.total_working_days}
@@ -958,6 +978,9 @@ export default function PayslipManagement({
                         .map(({ item, index }) => {
                           const isAbsentDeduction = field === "deductions"
                             && item.name.trim().toLowerCase() === "absent";
+                          const rateDescription = componentPercentage(draft.employee_info, item.name);
+                          const isEmployerPf = field === "deductions"
+                            && item.name.trim().toLowerCase() === "employer pf";
                           return (
                             <div className="payslip-component-row" key={`${field}-${index}`}>
                               <input
@@ -967,24 +990,48 @@ export default function PayslipManagement({
                                 onChange={(event) => setComponent(field, index, "name", event.target.value)}
                                 placeholder="Component name"
                               />
-                              <input
-                                aria-label={`${label} amount`}
-                                type="number"
-                                min="0"
-                                step="0.01"
-                                value={item.amount}
-                                readOnly={isAbsentDeduction}
-                                onChange={(event) => setComponent(field, index, "amount", event.target.value)}
-                              />
-                              <button
-                                type="button"
-                                className="btn btn-sm btn-outline"
-                                aria-label={`Remove ${label} component`}
-                                disabled={isAbsentDeduction}
-                                onClick={() => removeComponent(field, index)}
-                              >
-                                Remove
-                              </button>
+                              <div className="payslip-component-amount">
+                                {isEmployerPf ? (
+                                  <span className="muted">{rateDescription || "Employer PF rate not configured"}</span>
+                                ) : (
+                                  <input
+                                    aria-label={`${label} amount`}
+                                    type="number"
+                                    min="0"
+                                    step="0.01"
+                                    value={item.amount}
+                                    readOnly={isAbsentDeduction}
+                                    onChange={(event) => setComponent(field, index, "amount", event.target.value)}
+                                  />
+                                )}
+                                {rateDescription && !isEmployerPf && (
+                                  <small className="payslip-component-rate">
+                                    Configured rate: {rateDescription}
+                                  </small>
+                                )}
+                              </div>
+                              {isAbsentDeduction ? (
+                                <button
+                                  type="button"
+                                  className="btn btn-sm btn-outline"
+                                  aria-label="Edit Absent / LOP days"
+                                  onClick={() => {
+                                    lopDaysInputRef.current?.scrollIntoView({ behavior: "smooth", block: "center" });
+                                    lopDaysInputRef.current?.focus();
+                                  }}
+                                >
+                                  Edit LOP days
+                                </button>
+                              ) : (
+                                <button
+                                  type="button"
+                                  className="btn btn-sm btn-outline"
+                                  aria-label={`Remove ${label} component`}
+                                  onClick={() => removeComponent(field, index)}
+                                >
+                                  Remove
+                                </button>
+                              )}
                             </div>
                           );
                         })}

@@ -46,6 +46,8 @@ SALARY_STRUCTURE_ACTIVITY_ACTIONS = {
     "salary_template_updated",
 }
 PUBLISHED_STATUSES = {"published", "updated", "paid"}
+VKALPA_PDF_RENDER_VERSION = "header-v2"
+EMPLOYER_PF_PDF_DISPLAY_VERSION = "percentage-v1"
 EMPLOYEE_INFO_FIELDS = (
     "designation", "department", "date_of_joining", "pan", "pf_number",
     "uan_number", "bank_name", "bank_account_name", "bank_account_number",
@@ -300,6 +302,53 @@ def _canonical_component(name):
     }.get(normalized, normalized)
 
 
+def _salary_component_percentages(structure, salary_template_override=None):
+    salary_template = salary_template_override or (
+        structure.salary_template if structure else None
+    )
+    if not salary_template:
+        return {}
+
+    overrides = structure.employee_overrides or {}
+    percentages = overrides.get("component_percentages") or {}
+    return {
+        "basic salary": {
+            "percentage": percentages.get("basic_pct", salary_template.basic_pct),
+            "basis": "monthly CTC",
+        },
+        "hra": {
+            "percentage": percentages.get("hra_pct", salary_template.hra_pct),
+            "basis": "monthly CTC",
+        },
+        "special allowance": {
+            "percentage": percentages.get("special_allowance_pct", salary_template.special_allowance_pct),
+            "basis": "monthly CTC",
+        },
+        "other allowance": {
+            "percentage": percentages.get("other_allowance_pct", salary_template.other_allowance_pct),
+            "basis": "monthly CTC",
+        },
+        "employee pf": {
+            "percentage": overrides.get("employee_pf_rate_pct", salary_template.employee_pf_rate_pct),
+            "basis": "Basic Salary",
+        },
+        "employer pf": {
+            "percentage": overrides.get("employer_pf_rate_pct", salary_template.employer_pf_rate_pct),
+            "basis": "Basic Salary",
+        },
+    }
+
+
+def _employee_info_with_component_percentages(employee_info, structure):
+    result = dict(employee_info or {})
+    percentages = dict(result.get("salary_component_percentages") or {})
+    for name, rate in _salary_component_percentages(structure).items():
+        percentages.setdefault(name, rate)
+    if percentages:
+        result["salary_component_percentages"] = percentages
+    return result
+
+
 def _financial_year_start(year, month):
     return year if month >= 4 else year - 1
 
@@ -506,17 +555,38 @@ def _stored_pdf_path(key):
     return _private_pdf_path(key)
 
 
+def _generated_pdf_needs_refresh(payslip):
+    if payslip.pdf_is_uploaded:
+        return False
+    template = payslip.template_snapshot or _company_template(payslip.company_name)
+    return (
+        template.get("_employer_pf_display_version") != EMPLOYER_PF_PDF_DISPLAY_VERSION
+        or (
+            template.get("layout_key") == "vkalpa_innovations"
+            and template.get("_pdf_renderer_version") != VKALPA_PDF_RENDER_VERSION
+        )
+    )
+
+
 def _generate_record_pdf(payslip):
     folder = current_app.config["PAYSLIP_FOLDER"]
     key = f"{payslip.year}/{payslip.month:02d}/{payslip.id}_{uuid.uuid4().hex}.pdf"
     path = os.path.join(folder, *key.split("/"))
-    template = payslip.template_snapshot or _company_template(payslip.company_name)
+    template = copy.deepcopy(payslip.template_snapshot or _company_template(payslip.company_name))
+    template["_employer_pf_display_version"] = EMPLOYER_PF_PDF_DISPLAY_VERSION
+    payslip.template_snapshot = template
+    if template.get("layout_key") == "vkalpa_innovations":
+        template["_pdf_renderer_version"] = VKALPA_PDF_RENDER_VERSION
+        payslip.template_snapshot = template
     salary_rows = _payslip_rows_with_ytd_mtd(payslip)
     try:
         generate_reference_payslip_pdf(
             path,
             template=template,
-            employee_info=payslip.employee_info or {},
+            employee_info=_employee_info_with_component_percentages(
+                payslip.employee_info,
+                SalaryStructure.query.filter_by(user_id=payslip.user_id).first(),
+            ),
             month=payslip.month,
             year=payslip.year,
             earnings=salary_rows["earnings"],
@@ -621,6 +691,9 @@ def _apply_payslip_payload(payslip, payload, user):
     ) or (structure.salary_template.name if structure and structure.salary_template else None)
     if salary_structure_name:
         employee_info["salary_structure_name"] = str(salary_structure_name)[:100]
+    salary_component_percentages = _salary_component_percentages(structure)
+    if salary_component_percentages:
+        employee_info["salary_component_percentages"] = salary_component_percentages
     payslip.employee_info = employee_info
     if not payslip.template_snapshot:
         payslip.template_snapshot = _company_template(company_name)
@@ -663,7 +736,7 @@ def _preview_payload_for_user(
             return Decimal(str(value or 0)).quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
 
         def percentage(field):
-            value = percentages.get(field, getattr(salary_template, field))
+            value = overrides.get(field, percentages.get(field, getattr(salary_template, field)))
             parsed = _decimal_amount(value, field.replace("_", " ").title())
             if parsed > 100:
                 raise ValueError(f"{field.replace('_', ' ').title()} must not exceed 100%.")
@@ -702,10 +775,9 @@ def _preview_payload_for_user(
         if month in insurance_months or str(month) in insurance_months:
             insurance = employee_insurance.get(str(month), employee_insurance.get(month, insurance_amounts.get(str(month), 0)))
 
-        employee_pf_rate = amount_override(
-            "employee_pf_rate_pct", salary_template.employee_pf_rate_pct,
-        )
-        employer_pf = amount_override("employer_pf_flat", salary_template.employer_pf_flat)
+        employee_pf_rate = percentage("employee_pf_rate_pct")
+        employer_pf_rate = percentage("employer_pf_rate_pct")
+        employer_pf = money(basic * employer_pf_rate / 100)
         deductions = [
             {"name": name, "amount": float(value)}
             for name, value in (
@@ -726,6 +798,9 @@ def _preview_payload_for_user(
             raise ValueError(f"{user.full_name}'s total deductions exceed gross earnings.")
         employee_info = _make_employee_snapshot(user, {})
         employee_info["salary_structure_name"] = salary_template.name
+        employee_info["salary_component_percentages"] = _salary_component_percentages(
+            structure, salary_template,
+        )
         return {
             "user_id": user.id,
             "month": month,
@@ -2042,7 +2117,12 @@ def get_payslip(payslip_id):
     role = get_jwt().get("role")
     if not _visible_to_actor(payslip, actor_id, role):
         return jsonify({"message": "You do not have permission to view this payslip."}), 403
-    return jsonify(payslip.to_dict())
+    result = payslip.to_dict()
+    result["employee_info"] = _employee_info_with_component_percentages(
+        result.get("employee_info"),
+        SalaryStructure.query.filter_by(user_id=payslip.user_id).first(),
+    )
+    return jsonify(result)
 
 
 @bp.post("/payslips")
@@ -2395,7 +2475,8 @@ def download_payslip_pdf(payslip_id):
     if not _visible_to_actor(payslip, actor_id, role):
         return jsonify({"message": "You do not have permission to download this payslip."}), 403
     path = _stored_pdf_path(payslip.pdf_path)
-    if not path or not os.path.isfile(path):
+    refresh_pdf = _generated_pdf_needs_refresh(payslip)
+    if refresh_pdf or not path or not os.path.isfile(path):
         if payslip.pdf_is_uploaded:
             return jsonify({"message": "Payslip PDF is unavailable."}), 404
         generated_pdf_key = None

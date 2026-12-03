@@ -29,7 +29,7 @@ const DEDUCTION_FIELDS = [
   { name: "Insurance", field: "insurance", unit: "₹" },
   { name: "Professional Tax", field: "professional_tax_flat", unit: "₹" },
   { name: "TDS", field: "tds_flat", unit: "₹" },
-  { name: "Employer PF", field: "employer_pf_flat", unit: "₹" },
+  { name: "Employer PF", field: "employer_pf_rate_pct", unit: "%" },
   { name: "Absent", field: "absent", unit: "₹" },
 ];
 const getTemplateArrears = (template) => {
@@ -60,7 +60,6 @@ const EMPTY_FORM = {
   transport_flat: 0,
   employee_pf_rate_pct: 0,
   employer_pf_rate_pct: 0,
-  employer_pf_flat: 0,
   professional_tax_flat: 0,
   tds_flat: 0,
   insurance_months: [],
@@ -103,6 +102,8 @@ export default function SalaryStructuresWorkspace({
   const [publishNotice, setPublishNotice] = useState("");
   const [publishingTemplateId, setPublishingTemplateId] = useState(null);
   const [deletingTemplateId, setDeletingTemplateId] = useState(null);
+  const [deletingPayslipId, setDeletingPayslipId] = useState(null);
+  const [unassigningEmployeeId, setUnassigningEmployeeId] = useState(null);
   const [deleteError, setDeleteError] = useState("");
   const [deleteNotice, setDeleteNotice] = useState("");
   const [applyTemplate, setApplyTemplate] = useState(null);
@@ -125,6 +126,8 @@ export default function SalaryStructuresWorkspace({
       ? Number(initialPayslipYear)
       : now.getFullYear(),
   );
+  const [savedTemplateCompany, setSavedTemplateCompany] = useState("");
+  const [selectedSavedTemplateId, setSelectedSavedTemplateId] = useState("");
   const [savedTemplateSearch, setSavedTemplateSearch] = useState("");
   const [templatePayslips, setTemplatePayslips] = useState([]);
   const [loadingTemplatePayslips, setLoadingTemplatePayslips] = useState(false);
@@ -615,8 +618,13 @@ export default function SalaryStructuresWorkspace({
   const assignedToTemplate = (templateId) => assignedEmployees.filter(
     (employee) => employee.salary_structure?.salary_template_id === templateId,
   );
+  const savedTemplateOptions = templates.filter(
+    (template) => !savedTemplateCompany || template.company_name === savedTemplateCompany,
+  );
   const templateSearchTerm = savedTemplateSearch.trim().toLowerCase();
   const visibleTemplates = templates.filter((template) => {
+    if (savedTemplateCompany && template.company_name !== savedTemplateCompany) return false;
+    if (selectedSavedTemplateId && String(template.id) !== selectedSavedTemplateId) return false;
     if (!templateSearchTerm) return true;
     return [
       template.name,
@@ -655,12 +663,61 @@ export default function SalaryStructuresWorkspace({
     try {
       await client.delete(`/payroll/templates/${template.id}`);
       setTemplates((current) => current.filter((item) => item.id !== template.id));
+      if (String(template.id) === selectedSavedTemplateId) setSelectedSavedTemplateId("");
       setDeleteNotice(`Template "${template.name}" was deleted.`);
       if (editingTemplateId === template.id) resetTemplateEditor();
     } catch (requestError) {
       setDeleteError(requestError?.response?.data?.message || "Could not delete this template.");
     } finally {
       setDeletingTemplateId(null);
+    }
+  };
+
+  const deleteEmployeePayslip = async (employee, payslip) => {
+    if (!["draft", "processed"].includes(payslip.status)) return;
+    if (!window.confirm(`Delete ${employee.full_name}'s unpublished payslip? This cannot be undone.`)) return;
+
+    setDeleteError("");
+    setDeleteNotice("");
+    setDeletingPayslipId(payslip.id);
+    try {
+      await client.delete(`/payroll/payslips/${payslip.id}`);
+      setTemplatePayslips((current) => current.filter((item) => item.id !== payslip.id));
+      setDeleteNotice(`${employee.full_name}'s unpublished payslip was deleted.`);
+    } catch (requestError) {
+      setDeleteError(requestError?.response?.data?.message || "Could not delete this unpublished payslip.");
+    } finally {
+      setDeletingPayslipId(null);
+    }
+  };
+
+  const unassignEmployeeFromTemplate = async (template, employee) => {
+    if (!window.confirm(
+      `Unassign ${employee.full_name} from "${template.name}"? Existing payslips will be kept.`,
+    )) return;
+
+    setDeleteError("");
+    setDeleteNotice("");
+    setUnassigningEmployeeId(employee.id);
+    try {
+      await client.delete(`/payroll/templates/${template.id}/employees/${employee.id}`);
+      setAssignedEmployees((current) => current.map((item) => (
+        item.id === employee.id
+          ? {
+            ...item,
+            salary_structure: item.salary_structure
+              ? { ...item.salary_structure, salary_template_id: null }
+              : item.salary_structure,
+            salary_structure_published_at: null,
+            salary_structure_published_by: null,
+          }
+          : item
+      )));
+      setDeleteNotice(`${employee.full_name} was unassigned from "${template.name}". Existing payslips were kept.`);
+    } catch (requestError) {
+      setDeleteError(requestError?.response?.data?.message || "Could not unassign this employee from the template.");
+    } finally {
+      setUnassigningEmployeeId(null);
     }
   };
 
@@ -1114,7 +1171,36 @@ export default function SalaryStructuresWorkspace({
                 </button>
               )}
             </div>
-            <div className="salary-template-period">
+            <div className="form-grid section-gap saved-template-filters">
+              <div className="form-field">
+                <label htmlFor="saved-template-company">Company</label>
+                <select
+                  id="saved-template-company"
+                  value={savedTemplateCompany}
+                  onChange={(event) => {
+                    setSavedTemplateCompany(event.target.value);
+                    setSelectedSavedTemplateId("");
+                  }}
+                >
+                  <option value="">All companies</option>
+                  {PAYROLL_COMPANIES.map((company) => (
+                    <option key={company} value={company}>{PAYROLL_COMPANY_LABELS[company]}</option>
+                  ))}
+                </select>
+              </div>
+              <div className="form-field">
+                <label htmlFor="saved-template-select">Template</label>
+                <select
+                  id="saved-template-select"
+                  value={selectedSavedTemplateId}
+                  onChange={(event) => setSelectedSavedTemplateId(event.target.value)}
+                >
+                  <option value="">All templates</option>
+                  {savedTemplateOptions.map((template) => (
+                    <option key={template.id} value={String(template.id)}>{template.name}</option>
+                  ))}
+                </select>
+              </div>
               <div className="form-field">
                 <label htmlFor="saved-template-payslip-month">Payslip month</label>
                 <select
@@ -1170,13 +1256,17 @@ export default function SalaryStructuresWorkspace({
               </p>
             ) : visibleTemplates.length === 0 ? (
               <div className="callout note" role="status">
-                <span>No templates match "{savedTemplateSearch}".</span>
+                <span>No templates match the selected filters.</span>
                 <button
                   type="button"
                   className="btn btn-sm btn-outline"
-                  onClick={() => setSavedTemplateSearch("")}
+                  onClick={() => {
+                    setSavedTemplateCompany("");
+                    setSelectedSavedTemplateId("");
+                    setSavedTemplateSearch("");
+                  }}
                 >
-                  Clear search
+                  Clear filters
                 </button>
               </div>
             ) : (
@@ -1227,6 +1317,15 @@ export default function SalaryStructuresWorkspace({
                               >
                                 {assigned.map((employee) => {
                                   const payslip = payslipsByEmployee.get(Number(employee.id));
+                                  const canShowPayslipActions = (
+                                    !loadingTemplatePayslips && !templatePayslipError && Boolean(payslip)
+                                  );
+                                  const canDeleteEmployeePayslip = (
+                                    canShowPayslipActions
+                                    && !managerMode
+                                    && canGeneratePayslips
+                                    && ["draft", "processed"].includes(payslip.status)
+                                  );
                                   return (
                                     <li key={employee.id} className="salary-template-employee-payslip-row">
                                       <div className="salary-template-employee-payslip-person">
@@ -1239,30 +1338,58 @@ export default function SalaryStructuresWorkspace({
                                         ) : templatePayslipError ? (
                                           <span className="muted">Payslip unavailable</span>
                                         ) : payslip ? (
-                                          <>
+                                          <div className="salary-template-employee-payslip-summary">
                                             <Badge status={payslip.status} />
                                             <span>Net {amount(payslip.net_pay)}</span>
-                                            <button
-                                              type="button"
-                                              className="btn btn-sm btn-outline"
-                                              onClick={() => setSelectedPayslip(payslip)}
-                                            >
-                                              View payslip
-                                            </button>
-                                            {canEditPayslips
-                                              && ["draft", "processed", "published", "updated"].includes(payslip.status)
-                                              && !payslip.pdf_is_uploaded && (
+                                          </div>
+                                        ) : (
+                                          <span className="chip orange">Not generated</span>
+                                        )}
+                                        {(canShowPayslipActions || (!managerMode && canGeneratePayslips)) && (
+                                          <div className="salary-template-employee-payslip-actions">
+                                            {canShowPayslipActions && (
+                                              <>
+                                                <button
+                                                  type="button"
+                                                  className="btn btn-sm btn-outline"
+                                                  onClick={() => setSelectedPayslip(payslip)}
+                                                >
+                                                  View payslip
+                                                </button>
+                                                {canEditPayslips
+                                                  && ["draft", "processed", "published", "updated"].includes(payslip.status)
+                                                  && !payslip.pdf_is_uploaded && (
+                                                  <button
+                                                    type="button"
+                                                    className="btn btn-sm btn-outline"
+                                                    onClick={() => editPayslip(payslip)}
+                                                  >
+                                                    {managerMode ? "Edit Absent Days" : "Edit payslip"}
+                                                  </button>
+                                                )}
+                                              </>
+                                            )}
+                                            {canDeleteEmployeePayslip && (
                                               <button
                                                 type="button"
                                                 className="btn btn-sm btn-outline"
-                                                onClick={() => editPayslip(payslip)}
+                                                onClick={() => deleteEmployeePayslip(employee, payslip)}
+                                                disabled={deletingPayslipId === payslip.id}
                                               >
-                                                {managerMode ? "Edit Absent Days" : "Edit payslip"}
+                                                {deletingPayslipId === payslip.id ? "Deleting..." : "Delete payslip"}
                                               </button>
                                             )}
-                                          </>
-                                        ) : (
-                                          <span className="chip orange">Not generated</span>
+                                            {!managerMode && canGeneratePayslips && (
+                                              <button
+                                                type="button"
+                                                className="btn btn-sm btn-outline"
+                                                onClick={() => unassignEmployeeFromTemplate(template, employee)}
+                                                disabled={unassigningEmployeeId === employee.id}
+                                              >
+                                                {unassigningEmployeeId === employee.id ? "Unassigning..." : "Unassign"}
+                                              </button>
+                                            )}
+                                          </div>
                                         )}
                                       </div>
                                     </li>

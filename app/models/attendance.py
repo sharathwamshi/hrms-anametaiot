@@ -100,13 +100,19 @@ class Attendance(db.Model):
             local_check_in.hour * 3600 + local_check_in.minute * 60
             + local_check_in.second + local_check_in.microsecond / 1_000_000
         )
-        official_check_in_seconds = (9 * 60 + 30) * 60
+        is_early_shift = self.user and self.user.work_shift == "08:00-17:00"
+        official_check_in_minutes = 8 * 60 if is_early_shift else 9 * 60 + 30
+        official_check_in_seconds = official_check_in_minutes * 60
         if check_in_seconds <= official_check_in_seconds:
             return "in_time"
-        if buffer_minutes is None:
+        if is_early_shift:
+            buffer_minutes = self.user.work_shift_buffer_minutes
+            if buffer_minutes is None:
+                buffer_minutes = 15
+        elif buffer_minutes is None:
             settings = CompanySettings.query.order_by(CompanySettings.id.asc()).first()
             buffer_minutes = settings.attendance_buffer_minutes if settings else 10
-        buffer_boundary_seconds = (9 * 60 + 30 + buffer_minutes) * 60
+        buffer_boundary_seconds = (official_check_in_minutes + buffer_minutes) * 60
         return "in_time" if check_in_seconds <= buffer_boundary_seconds else "late"
 
     def effective_sessions(self):

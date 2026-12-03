@@ -494,14 +494,20 @@ with app.app_context():
         with pdfplumber.open(generated) as document:
             page = document.pages[0]
             page_text = page.extract_text() or ""
-            header_tokens = {
-                "Ana Meta IoT": ("PAYSLIP",),
-                "Acknowledger First Pvt Ltd": ("Acknowledger First Pvt Ltd",),
-                "Vkalpa Innovations": ("Vkalpa", "Innovations"),
-            }[company_name]
-            header_matches = all(token in page_text for token in header_tokens)
-            if company_name == "Ana Meta IoT":
-                header_matches = header_matches and bool(page.images)
+            if company_name == "Vkalpa Innovations":
+                header_matches = (
+                    len(page.images) == 1
+                    and "FOR THE MONTH OF SEPTEMBER" in page_text
+                    and "01 Sep 2026 - 30 Sep 2026" in page_text
+                )
+            else:
+                header_tokens = {
+                    "Ana Meta IoT": ("PAYSLIP",),
+                    "Acknowledger First Pvt Ltd": ("Acknowledger First Pvt Ltd",),
+                }[company_name]
+                header_matches = all(token in page_text for token in header_tokens)
+                if company_name == "Ana Meta IoT":
+                    header_matches = header_matches and bool(page.images)
             check(f"{company_name} PDF uses the assigned company header", header_matches)
         if month == 7:
             foreign_payslip_id = response.get_json()["id"]

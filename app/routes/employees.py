@@ -16,6 +16,20 @@ bp = Blueprint("employees", __name__, url_prefix="/api/employees")
 
 MAX_REMOVAL_REASON = 255
 COMPENSATION_FIELDS = {"annual_ctc", "ctc", "compensation"}
+EMPLOYEE_WORK_SHIFTS = frozenset({"08:00-17:00", "09:30-18:30"})
+WORK_SHIFT_BUFFER_OPTIONS = frozenset({5, 10, 15})
+
+
+def _validate_work_shift_buffer(value, shift, default=15):
+    if shift != "08:00-17:00":
+        if value not in (None, ""):
+            return None, "A custom attendance buffer is only available for the 8:00 AM to 5:00 PM shift."
+        return None, None
+    if value in (None, ""):
+        value = default
+    if isinstance(value, bool) or not isinstance(value, int) or value not in WORK_SHIFT_BUFFER_OPTIONS:
+        return None, "Select a 5, 10, or 15 minute attendance buffer."
+    return value, None
 
 
 def _remove_user(user, actor_id, actor_role, reason):
@@ -180,10 +194,20 @@ def create_employee():
     is_manager = claims.get("role") == MANAGER
     has_compensation = bool(COMPENSATION_FIELDS.intersection(payload))
 
-    if has_compensation and claims.get("role") not in ADMIN_ROLES:
+    if has_compensation and claims.get("role") not in ADMIN_ROLES and not is_manager:
         return jsonify({"message": "You do not have permission to set employee compensation."}), 403
     if "ctc" in payload or "compensation" in payload:
         return jsonify({"message": "Use the annual_ctc field to set employee compensation."}), 400
+    work_shift = payload.get("work_shift")
+    if work_shift in (None, ""):
+        work_shift = None
+    elif not isinstance(work_shift, str) or work_shift not in EMPLOYEE_WORK_SHIFTS:
+        return jsonify({"message": "Select one of the supported employee shifts."}), 400
+    work_shift_buffer, buffer_error = _validate_work_shift_buffer(
+        payload.get("work_shift_buffer_minutes"), work_shift,
+    )
+    if buffer_error:
+        return jsonify({"message": buffer_error}), 400
     try:
         annual_ctc = normalize_annual_ctc(payload["annual_ctc"]) if "annual_ctc" in payload and payload["annual_ctc"] not in (None, "") else None
     except ValueError as exc:
@@ -225,6 +249,8 @@ def create_employee():
         date_of_joining=datetime.strptime(payload["date_of_joining"], "%Y-%m-%d").date()
         if payload.get("date_of_joining")
         else None,
+        work_shift=work_shift,
+        work_shift_buffer_minutes=work_shift_buffer,
     )
     user.set_password(payload["password"])
     db.session.add(user)
@@ -260,6 +286,21 @@ def update_employee(emp_id):
         return jsonify({"message": "You do not have permission to change employee compensation."}), 403
     if "ctc" in payload or "compensation" in payload:
         return jsonify({"message": "Use the annual_ctc field to update employee compensation."}), 400
+    work_shift = payload.get("work_shift", user.work_shift)
+    if "work_shift" in payload:
+        if work_shift in (None, ""):
+            work_shift = None
+        elif not isinstance(work_shift, str) or work_shift not in EMPLOYEE_WORK_SHIFTS:
+            return jsonify({"message": "Select one of the supported employee shifts."}), 400
+    if "work_shift" in payload or "work_shift_buffer_minutes" in payload:
+        buffer_default = user.work_shift_buffer_minutes or 15
+        work_shift_buffer, buffer_error = _validate_work_shift_buffer(
+            payload.get("work_shift_buffer_minutes"), work_shift, buffer_default,
+        )
+        if buffer_error:
+            return jsonify({"message": buffer_error}), 400
+    else:
+        work_shift_buffer = user.work_shift_buffer_minutes
     try:
         annual_ctc = normalize_annual_ctc(payload["annual_ctc"]) if "annual_ctc" in payload and payload["annual_ctc"] not in (None, "") else None
     except ValueError as exc:
@@ -274,9 +315,12 @@ def update_employee(emp_id):
     if is_manager:
         if user.manager_id != actor_id:
             return jsonify({"message": "You can only edit your own direct reports."}), 403
-        editable_fields = ["full_name", "phone", "designation", "role", "company_name"]
+        editable_fields = ["full_name", "phone", "designation", "role", "company_name", "work_shift"]
     else:
-        editable_fields = ["full_name", "phone", "designation", "department_id", "manager_id", "role", "company_name"]
+        editable_fields = [
+            "full_name", "phone", "designation", "department_id", "manager_id",
+            "role", "company_name", "work_shift",
+        ]
 
     if "company_name" in payload and payload["company_name"] not in PAYROLL_COMPANIES:
         return jsonify({"message": "Select one of the supported companies."}), 400
@@ -291,7 +335,12 @@ def update_employee(emp_id):
         if field in payload:
             if field == "role" and payload[field] not in ALL_ROLES:
                 return jsonify({"message": "Invalid role."}), 400
-            setattr(user, field, manager_id if field == "manager_id" else payload[field])
+            value = manager_id if field == "manager_id" else payload[field]
+            if field == "work_shift":
+                value = work_shift
+            setattr(user, field, value)
+    if "work_shift" in payload or "work_shift_buffer_minutes" in payload:
+        user.work_shift_buffer_minutes = work_shift_buffer
 
     if payload.get("date_of_joining"):
         user.date_of_joining = datetime.strptime(payload["date_of_joining"], "%Y-%m-%d").date()

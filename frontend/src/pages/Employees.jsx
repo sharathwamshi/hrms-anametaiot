@@ -13,15 +13,21 @@ import { PAYROLL_COMPANIES } from "../config/companies";
 
 const emptyForm = {
   employee_code: "", full_name: "", email: "", password: "", role: ROLES.EMPLOYEE,
-  company_name: PAYROLL_COMPANIES[1], designation: "", department_id: "", date_of_joining: "", annual_ctc: "", manager_id: "",
+  company_name: PAYROLL_COMPANIES[1], designation: "", department_id: "", date_of_joining: "",
+  annual_ctc: "", manager_id: "", work_shift: "", work_shift_buffer_minutes: "15",
 };
+const EARLY_WORK_SHIFT = "08:00-17:00";
+const WORK_SHIFTS = [
+  { value: "08:00-17:00", label: "8:00 AM to 5:00 PM" },
+  { value: "09:30-18:30", label: "9:30 AM to 6:30 PM" },
+];
 
 export default function Employees() {
   const { user } = useAuth();
   const isSuperAdmin = user.role === ROLES.SUPER_ADMIN;
   const isHrOps = user.role === ROLES.HR_OPERATIONS || isSuperAdmin; // Super Admin has HR-Operations-level people admin
-  const canManageCtc = isHrOps;
   const isManager = user.role === ROLES.MANAGER;
+  const canManageCtc = isHrOps || isManager;
   const canOnboard = isHrOps || isManager;
   const [employees, setEmployees] = useState([]);
   const [resignationRequests, setResignationRequests] = useState([]);
@@ -174,6 +180,11 @@ export default function Employees() {
         return;
       }
       payload.annual_ctc = annualCtc;
+    }
+    if (form.work_shift === EARLY_WORK_SHIFT) {
+      payload.work_shift_buffer_minutes = Number(form.work_shift_buffer_minutes || 15);
+    } else {
+      delete payload.work_shift_buffer_minutes;
     }
     try {
       await client.post("/employees", payload);
@@ -465,6 +476,40 @@ export default function Employees() {
                     value={form.annual_ctc}
                     onChange={(e) => setForm({ ...form, annual_ctc: e.target.value })}
                   />
+                </div>
+              )}
+              <div className="form-field">
+                <label htmlFor="new-employee-work-shift">Employee Shift</label>
+                <select
+                  id="new-employee-work-shift"
+                  value={form.work_shift}
+                  onChange={(e) => setForm({
+                    ...form,
+                    work_shift: e.target.value,
+                    work_shift_buffer_minutes: e.target.value === EARLY_WORK_SHIFT
+                      ? form.work_shift_buffer_minutes || "15"
+                      : "",
+                  })}
+                >
+                  <option value="">Select shift</option>
+                  {WORK_SHIFTS.map((shift) => (
+                    <option key={shift.value} value={shift.value}>{shift.label}</option>
+                  ))}
+                </select>
+              </div>
+              {form.work_shift === EARLY_WORK_SHIFT && (
+                <div className="form-field">
+                  <label htmlFor="new-employee-shift-buffer">On-time arrival buffer</label>
+                  <select
+                    id="new-employee-shift-buffer"
+                    value={form.work_shift_buffer_minutes}
+                    onChange={(e) => setForm({ ...form, work_shift_buffer_minutes: e.target.value })}
+                  >
+                    {[5, 10, 15].map((minutes) => (
+                      <option key={minutes} value={minutes}>{minutes} minutes</option>
+                    ))}
+                  </select>
+                  <small className="muted">Clock-ins after the buffer are marked Late.</small>
                 </div>
               )}
               <div className="form-field">

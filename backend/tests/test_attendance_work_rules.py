@@ -125,6 +125,39 @@ class AttendanceWorkRuleTests(unittest.TestCase):
                 )
                 self.assertEqual(response.get_json()["check_in_status"], "late")
 
+    def test_early_shift_uses_employee_buffer_and_marks_later_arrivals_late(self):
+        employee = db.session.get(User, self.employee_id)
+        employee.work_shift = "08:00-17:00"
+        employee.work_shift_buffer_minutes = 15
+        db.session.commit()
+        day = company_today()
+
+        on_time = self._correct(
+            self.employee_id,
+            ist_iso(day, 8, 15),
+            ist_iso(day, 17, 0),
+        )
+        self.assertEqual(on_time.status_code, 200)
+        self.assertEqual(on_time.get_json()["check_in_status"], "in_time")
+
+        late = self._correct(
+            self.employee_id,
+            ist_iso(day, 8, 15, 1),
+            ist_iso(day, 17, 0),
+        )
+        self.assertEqual(late.status_code, 200)
+        self.assertEqual(late.get_json()["check_in_status"], "late")
+
+        employee.work_shift_buffer_minutes = 5
+        db.session.commit()
+        custom_buffer = self._correct(
+            self.employee_id,
+            ist_iso(day, 8, 6),
+            ist_iso(day, 17, 0),
+        )
+        self.assertEqual(custom_buffer.status_code, 200)
+        self.assertEqual(custom_buffer.get_json()["check_in_status"], "late")
+
     def test_company_timezone_and_utc_timestamp_conventions(self):
         self.assertEqual(self.app.config["COMPANY_TIMEZONE"], "Asia/Kolkata")
         self.assertEqual(
