@@ -1,9 +1,11 @@
 import { useEffect, useState } from "react";
+import { useLocation } from "react-router-dom";
 import client from "../api/client";
 import AppLayout from "../components/AppLayout";
 import Badge from "../components/Badge";
 import Loader from "../components/Loader";
 import PayslipDetailModal from "../components/PayslipDetailModal";
+import PayrollCtcModal from "../components/PayrollCtcModal";
 import SalaryStructuresWorkspace from "../components/SalaryStructuresWorkspace";
 import { useAuth } from "../context/AuthContext";
 import { PAYROLL_MANAGEMENT_ROLES, ROLES, ROLE_LABELS } from "../config/roles";
@@ -11,6 +13,7 @@ import { PAYROLL_COMPANY_LABELS } from "../config/companies";
 
 const PAYROLL_ADMIN_ROLES = PAYROLL_MANAGEMENT_ROLES;
 const SALARY_STRUCTURE_ROLES = PAYROLL_MANAGEMENT_ROLES;
+const CTC_MANAGEMENT_ROLES = [ROLES.MANAGER, ROLES.FINANCE_ACCOUNTS, ROLES.OPERATIONS];
 const MONTH_NAMES = ["Jan","Feb","Mar","Apr","May","Jun","Jul","Aug","Sep","Oct","Nov","Dec"];
 const inputStyle = { border: "1px solid var(--color-border)", borderRadius: 6, padding: "8px 10px" };
 
@@ -22,9 +25,13 @@ const EMPTY_TEMPLATE = {
 
 export default function Payroll() {
   const { user } = useAuth();
+  const location = useLocation();
   const isAdmin = PAYROLL_ADMIN_ROLES.includes(user.role);
   const canManageSalaryStructures = SALARY_STRUCTURE_ROLES.includes(user.role);
+  const canManageCtc = CTC_MANAGEMENT_ROLES.includes(user.role);
+  const isManager = user.role === ROLES.MANAGER;
   const [tab, setTab] = useState(canManageSalaryStructures ? "structures" : "payslips");
+  const [showCtcModal, setShowCtcModal] = useState(false);
   const [myPayslips, setMyPayslips] = useState([]);
   const [allPayslips, setAllPayslips] = useState([]);
   const [loading, setLoading] = useState(true);
@@ -105,7 +112,41 @@ export default function Payroll() {
   };
 
   return (
-    <AppLayout title={isAdmin ? "Payroll" : "Payslips"} subtitle={isAdmin ? "Company payslips, salary templates and payroll." : user.role === ROLES.EMPLOYEE ? "Your published payslip history." : "Published payslips · View only"}>
+    <AppLayout
+      title={isAdmin ? "Payroll" : "Payslips"}
+      subtitle={isAdmin
+        ? "Company payslips, salary templates and payroll."
+        : user.role === ROLES.EMPLOYEE
+          ? "Your published payslip history."
+          : user.role === ROLES.MANAGER
+            ? "Published payslips · CTC editing for your direct reports."
+            : "Published payslips · View only"}
+    >
+      {canManageCtc && (
+        <div className="payslip-editor-actions" style={{ marginBottom: 12 }}>
+          <button type="button" className="btn btn-outline" onClick={() => setShowCtcModal(true)}>
+            Manage Employee CTC
+          </button>
+        </div>
+      )}
+      {isManager && (
+        <div className="payslip-editor-actions section-gap" role="tablist" aria-label="Payroll views">
+          <button
+            type="button"
+            className={`btn btn-sm ${tab === "payslips" ? "btn-primary" : "btn-outline"}`}
+            onClick={() => setTab("payslips")}
+          >
+            Published Payslips
+          </button>
+          <button
+            type="button"
+            className={`btn btn-sm ${tab === "structures" ? "btn-primary" : "btn-outline"}`}
+            onClick={() => setTab("structures")}
+          >
+            Saved Templates
+          </button>
+        </div>
+      )}
       {tab === "payslips" && (
         <>
           {isAdmin && (
@@ -284,8 +325,15 @@ export default function Payroll() {
         </>
       )}
 
-      {canManageSalaryStructures && tab === "structures" && (
-        <SalaryStructuresWorkspace canGeneratePayslips={isAdmin} />
+      {(canManageSalaryStructures || isManager) && tab === "structures" && (
+        <SalaryStructuresWorkspace
+          canGeneratePayslips={isAdmin}
+          canEditPayslips={isAdmin || isManager}
+          managerMode={isManager}
+          initialSection={location.state?.salaryStructureSection}
+          initialPayslipMonth={location.state?.savedPayslipMonth}
+          initialPayslipYear={location.state?.savedPayslipYear}
+        />
       )}
       {isAdmin && tab === "people" && (
         <PayrollPeopleTab
@@ -297,6 +345,12 @@ export default function Payroll() {
 
       {selectedPayslip && (
         <PayslipDetailModal payslip={selectedPayslip} onClose={() => setSelectedPayslip(null)} />
+      )}
+      {showCtcModal && (
+        <PayrollCtcModal
+          onClose={() => setShowCtcModal(false)}
+          managerScope={user.role === ROLES.MANAGER}
+        />
       )}
     </AppLayout>
   );

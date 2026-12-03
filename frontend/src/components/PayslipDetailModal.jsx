@@ -17,6 +17,13 @@ export default function PayslipDetailModal({ payslip, onClose, onDownload }) {
   const infoSurface = isAnaMeta ? "#fbf8fe" : isVkalpa ? "#f2f9fd" : "#f7fafc";
   const infoBorder = isAnaMeta ? theme.accent : isVkalpa ? "#d7eaf7" : "#dce3eb";
   const inr = (value) => `₹${Number(value || 0).toLocaleString("en-IN", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
+  const monthStart = `${payslip.year}-${String(payslip.month).padStart(2, "0")}-01`;
+  const monthEnd = `${payslip.year}-${String(payslip.month).padStart(2, "0")}-${String(
+    new Date(Number(payslip.year), Number(payslip.month), 0).getDate(),
+  ).padStart(2, "0")}`;
+  const earnings = (payslip.earnings || []).map((row) =>
+    row.name === "ERA" ? { ...row, name: "HRA" } : row
+  );
   const details = [
     ["Employee Name", employee.full_name || payslip.employee_name],
     ["Employee ID", employee.employee_code],
@@ -31,6 +38,8 @@ export default function PayslipDetailModal({ payslip, onClose, onDownload }) {
     ["Pay mode", employee.pay_mode],
     ["Location", employee.location],
     ["Total working days", payslip.total_working_days],
+    ["From Date", monthStart],
+    ["To Date", monthEnd],
     ["Total paid days", payslip.total_paid_days],
     ["Present days", payslip.days_present],
     ["Absent / LOP days", payslip.lop_days],
@@ -57,7 +66,7 @@ export default function PayslipDetailModal({ payslip, onClose, onDownload }) {
   };
 
   const columns = [
-    ["Earnings", payslip.earnings || [], "Total Earnings", payslip.gross_earnings, theme.primary],
+    ["Earnings", earnings, "Total Earnings", payslip.gross_earnings, theme.primary],
     ["Deductions", payslip.deductions || [], "Total Deductions", payslip.total_deductions, theme.accent],
   ];
 

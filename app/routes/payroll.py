@@ -34,6 +34,7 @@ bp = Blueprint("payroll", __name__, url_prefix="/api/payroll")
 
 COMPANIES = PAYROLL_COMPANIES
 SALARY_STRUCTURE_EDIT_ROLES = (FINANCE_ACCOUNTS, OPERATIONS)
+CTC_EDIT_ROLES = (FINANCE_ACCOUNTS, OPERATIONS, MANAGER)
 SALARY_STRUCTURE_ACTIVITY_ACTIONS = {
     "annual_ctc_updated",
     "employee_salary_override_updated",
@@ -415,16 +416,28 @@ def _attendance_for_period(user_id, month, year):
             Holiday.holiday_date <= last,
         ).all()
     }
-    present_dates = {
-        row[0] for row in db.session.query(Attendance.work_date).filter(
+    scheduled_dates = {
+        first + timedelta(days=offset)
+        for offset in range(days_in_month)
+        if (first + timedelta(days=offset)).weekday() != 6
+        and (first + timedelta(days=offset)) not in holiday_dates
+    }
+    attendance_by_date = {
+        work_date: status for work_date, status in db.session.query(
+            Attendance.work_date, Attendance.status,
+        ).filter(
             Attendance.user_id == user_id,
             Attendance.work_date >= first,
             Attendance.work_date <= last,
             Attendance.status.in_(["present", "half_day", "regularized"]),
         ).all()
+        if work_date in scheduled_dates
     }
-    present_days = len(present_dates)
-    holiday_days = len(holiday_dates)
+    present_dates = set(attendance_by_date)
+    present_days = sum(
+        0.5 if status == "half_day" else 1
+        for status in attendance_by_date.values()
+    )
     approved = LeaveRequest.query.filter(
         LeaveRequest.user_id == user_id,
         LeaveRequest.status == "approved",
@@ -453,14 +466,12 @@ def _attendance_for_period(user_id, month, year):
             else:
                 casual_leave_adjustment += quantity - (0 if current in present_dates else 1)
             current += timedelta(days=1)
-    paid_days = min(
-        days_in_month,
-        present_days + paid_leave_days + holiday_days,
-    )
-    base_lop_days = max(0, days_in_month - present_days - paid_leave_days - holiday_days)
+    base_lop_days = max(0, len(scheduled_dates) - present_days - paid_leave_days)
     lop_days = max(0, base_lop_days + casual_leave_adjustment)
+    paid_days = min(days_in_month, max(0, days_in_month - lop_days))
     return {
         "days_in_month": days_in_month,
+        "working_days": len(scheduled_dates),
         "present_days": present_days,
         "leave_days": float(paid_leave_days),
         "paid_days": paid_days,
@@ -553,11 +564,7 @@ def _apply_payslip_payload(payslip, payload, user):
     earnings = _component_rows(payload.get("earnings", []), "Earnings")
     deductions = _component_rows(payload.get("deductions", []), "Deductions")
     gross = sum((Decimal(str(item["amount"])) for item in earnings), Decimal("0"))
-    deduction_total = sum((Decimal(str(item["amount"])) for item in deductions), Decimal("0"))
     gross = gross.quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
-    deduction_total = deduction_total.quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
-    if deduction_total > gross:
-        raise ValueError("Total deductions cannot exceed total earnings.")
 
     def day_value(field, default=0):
         value = _decimal_amount(payload.get(field, default), field.replace("_", " ").title())
@@ -569,8 +576,37 @@ def _apply_payslip_payload(payslip, payload, user):
     present = day_value("days_present", 0)
     paid = day_value("total_paid_days", present)
     lop = day_value("lop_days", 0)
-    if present > total_working or paid > total_working or lop > total_working:
-        raise ValueError("Present, paid, and loss-of-pay days cannot exceed working days.")
+    if (
+        present > total_working
+        or paid > calendar.monthrange(year, month)[1]
+        or lop > total_working
+    ):
+        raise ValueError(
+            "Present and loss-of-pay days cannot exceed working days, and paid days "
+            "cannot exceed the calendar month."
+        )
+
+    if payslip.id and Decimal(str(payslip.lop_days or 0)) != Decimal(str(lop)):
+        days_in_month = calendar.monthrange(year, month)[1]
+        lop_amount = (
+            gross * Decimal(str(lop)) / Decimal(days_in_month)
+        ).quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
+        absent_indexes = [
+            index for index, item in enumerate(deductions)
+            if item["name"].strip().casefold() == "absent"
+        ]
+        if len(absent_indexes) > 1:
+            raise ValueError("A payslip cannot contain multiple Absent deductions.")
+        if absent_indexes:
+            deductions[absent_indexes[0]]["amount"] = float(lop_amount)
+        else:
+            deductions.append({"name": "Absent", "amount": float(lop_amount)})
+        paid = float(max(Decimal("0"), Decimal(days_in_month) - Decimal(str(lop))))
+
+    deduction_total = sum((Decimal(str(item["amount"])) for item in deductions), Decimal("0"))
+    deduction_total = deduction_total.quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
+    if deduction_total > gross:
+        raise ValueError("Total deductions cannot exceed total earnings.")
 
     net = (gross - deduction_total).quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
     payslip.month = month
@@ -637,14 +673,14 @@ def _preview_payload_for_user(
             return money(overrides.get(field, fallback))
 
         basic = money(monthly_ctc * percentage("basic_pct") / 100)
-        era = money(monthly_ctc * percentage("hra_pct") / 100)
+        hra = money(monthly_ctc * percentage("hra_pct") / 100)
         special = money(monthly_ctc * percentage("special_allowance_pct") / 100)
         other = money(monthly_ctc * percentage("other_allowance_pct") / 100)
         transport = amount_override("transport_flat", salary_template.transport_flat)
         earnings = [
             {"name": name, "amount": float(value)}
             for name, value in (
-                ("Basic Salary", basic), ("ERA", era), ("Special Allowance", special),
+                ("Basic Salary", basic), ("HRA", hra), ("Special Allowance", special),
                 ("Other Allowance", other), ("Transport", transport),
             )
         ]
@@ -705,7 +741,7 @@ def _preview_payload_for_user(
             "days_present": attendance["present_days"],
             "days_on_leave": attendance["leave_days"],
             "lop_days": attendance["lop_days"],
-            "total_working_days": attendance["days_in_month"],
+            "total_working_days": attendance["working_days"],
             "total_paid_days": attendance["paid_days"],
         }
 
@@ -742,7 +778,7 @@ def _preview_payload_for_user(
         "days_present": attendance["present_days"],
         "days_on_leave": attendance["leave_days"],
         "lop_days": attendance["lop_days"],
-        "total_working_days": total_days,
+        "total_working_days": attendance["working_days"],
         "total_paid_days": attendance["paid_days"],
     }
 
@@ -1547,8 +1583,11 @@ def manager_payroll_people():
     if get_jwt().get("role") != MANAGER:
         return jsonify({"message": "Only managers can access this employee list."}), 403
     actor_id = int(get_jwt_identity())
-    return jsonify([
-        {
+    people = []
+    for user in User.query.filter_by(manager_id=actor_id, is_active=True) \
+            .order_by(User.full_name.asc()).all():
+        structure = SalaryStructure.query.filter_by(user_id=user.id).first()
+        people.append({
             "id": user.id,
             "full_name": user.full_name,
             "employee_code": user.employee_code,
@@ -1556,10 +1595,66 @@ def manager_payroll_people():
             "designation": user.designation,
             "department": user.department.name if user.department else None,
             "employee_category": getattr(user, "employee_category", None),
+            "salary_structure": (
+                {"salary_template_id": structure.salary_template_id}
+                if structure else None
+            ),
+        })
+    return jsonify(people)
+
+
+@bp.get("/manager/templates")
+@jwt_required()
+def manager_salary_templates():
+    if get_jwt().get("role") != MANAGER:
+        return jsonify({"message": "Only managers can access their team's salary templates."}), 403
+    actor_id = int(get_jwt_identity())
+    rows = SalaryTemplate.query.join(
+        SalaryStructure,
+        SalaryStructure.salary_template_id == SalaryTemplate.id,
+    ).join(
+        User,
+        User.id == SalaryStructure.user_id,
+    ).filter(
+        User.manager_id == actor_id,
+        User.is_active.is_(True),
+    ).distinct().order_by(
+        SalaryTemplate.company_name,
+        SalaryTemplate.name,
+    ).all()
+    return jsonify([
+        {
+            "id": template.id,
+            "name": template.name,
+            "description": template.description,
+            "company_name": template.company_name,
         }
-        for user in User.query.filter_by(manager_id=actor_id, is_active=True)
-        .order_by(User.full_name.asc()).all()
+        for template in rows
     ])
+
+
+@bp.get("/manager/payslips")
+@jwt_required()
+def manager_team_payslips():
+    if get_jwt().get("role") != MANAGER:
+        return jsonify({"message": "Only managers can access their team's payslips."}), 403
+    actor_id = int(get_jwt_identity())
+    query = Payslip.query.join(User, Payslip.user_id == User.id).filter(
+        User.manager_id == actor_id,
+        User.is_active.is_(True),
+    )
+    month = request.args.get("month", type=int)
+    year = request.args.get("year", type=int)
+    if month:
+        query = query.filter(Payslip.month == month)
+    if year:
+        query = query.filter(Payslip.year == year)
+    rows = query.order_by(
+        Payslip.year.desc(),
+        Payslip.month.desc(),
+        User.full_name.asc(),
+    ).all()
+    return jsonify(_serialize_payslips(rows))
 
 
 @bp.patch("/people/<int:user_id>/company")
@@ -1587,10 +1682,37 @@ def assign_payroll_company(user_id):
     })
 
 
+@bp.get("/people/ctc")
+@roles_required(*CTC_EDIT_ROLES)
+def payroll_ctc_people():
+    query = db.session.query(
+        User.id,
+        User.full_name,
+        User.employee_code,
+        SalaryStructure.annual_ctc,
+    ).outerjoin(
+        SalaryStructure, SalaryStructure.user_id == User.id
+    ).filter(User.is_active.is_(True))
+    if get_jwt().get("role") == MANAGER:
+        query = query.filter(User.manager_id == int(get_jwt_identity()))
+
+    return jsonify([{
+        "id": person.id,
+        "full_name": person.full_name,
+        "employee_code": person.employee_code,
+        "annual_ctc": float(person.annual_ctc) if person.annual_ctc is not None else None,
+    } for person in query.order_by(User.full_name.asc()).all()])
+
+
 @bp.patch("/people/<int:user_id>/ctc")
-@roles_required(*SALARY_STRUCTURE_EDIT_ROLES)
+@roles_required(*CTC_EDIT_ROLES)
 def update_employee_ctc(user_id):
     user = User.query.get_or_404(user_id)
+    if (
+        get_jwt().get("role") == MANAGER
+        and (user.manager_id != int(get_jwt_identity()) or not user.is_active)
+    ):
+        return jsonify({"message": "You can only update Annual CTC for your active direct reports."}), 403
     payload = request.get_json(silent=True)
     if not isinstance(payload, dict) or "annual_ctc" not in payload:
         return jsonify({"message": "Annual CTC is required."}), 400
@@ -2018,6 +2140,107 @@ def update_payslip(payslip_id):
     return jsonify(payslip.to_dict())
 
 
+@bp.put("/manager/payslips/<int:payslip_id>/lop")
+@jwt_required()
+def manager_update_payslip_lop(payslip_id):
+    if get_jwt().get("role") != MANAGER:
+        return jsonify({"message": "Only managers can update their team's LOP days."}), 403
+    payslip = Payslip.query.get_or_404(payslip_id)
+    actor_id = int(get_jwt_identity())
+    employee = db.session.get(User, payslip.user_id)
+    if not employee or employee.manager_id != actor_id or not employee.is_active:
+        return jsonify({"message": "Managers can only edit payslips for their active direct reports."}), 403
+    if payslip.pdf_is_uploaded:
+        return jsonify({"message": "Remove the uploaded PDF before editing this payslip."}), 409
+    if payslip.status not in {"draft", "processed", "published", "updated"}:
+        return jsonify({"message": "Only unpaid payslips can be edited."}), 409
+
+    payload = request.get_json(silent=True)
+    if not isinstance(payload, dict) or set(payload) != {"lop_days"}:
+        return jsonify({"message": "Provide only the updated LOP days."}), 400
+
+    generated_pdf_key = None
+    try:
+        lop_days = _decimal_amount(payload["lop_days"], "Absent / LOP days")
+        days_in_month = calendar.monthrange(payslip.year, payslip.month)[1]
+        max_lop_days = min(
+            Decimal(str(payslip.total_working_days or 0)),
+            Decimal(days_in_month),
+        )
+        if lop_days > max_lop_days:
+            raise ValueError("Absent / LOP days cannot exceed working days.")
+        if Decimal(str(payslip.lop_days or 0)) == lop_days:
+            return jsonify(payslip.to_dict())
+
+        gross = Decimal(str(payslip.gross_earnings or 0)).quantize(
+            Decimal("0.01"),
+            rounding=ROUND_HALF_UP,
+        )
+        absent_amount = (
+            gross * lop_days / Decimal(days_in_month)
+        ).quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
+        deductions = _component_rows(payslip.deductions or [], "Deductions")
+        absent_indexes = [
+            index for index, item in enumerate(deductions)
+            if item["name"].strip().casefold() == "absent"
+        ]
+        if len(absent_indexes) > 1:
+            raise ValueError("A payslip cannot contain multiple Absent deductions.")
+        if absent_indexes:
+            deductions[absent_indexes[0]]["amount"] = float(absent_amount)
+        else:
+            deductions.append({"name": "Absent", "amount": float(absent_amount)})
+
+        deduction_total = sum(
+            (Decimal(str(item["amount"])) for item in deductions),
+            Decimal("0"),
+        ).quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
+        if deduction_total > gross:
+            raise ValueError("Total deductions cannot exceed total earnings.")
+
+        previous = _payslip_snapshot(payslip)
+        payslip.lop_days = float(lop_days)
+        payslip.total_paid_days = float(Decimal(days_in_month) - lop_days)
+        payslip.deductions = deductions
+        payslip.total_deductions = float(deduction_total)
+        payslip.net_pay = float(gross - deduction_total)
+        if payslip.status in PUBLISHED_STATUSES:
+            payslip.status = "updated"
+        payslip.updated_by = actor_id
+        payslip.updated_at = datetime.utcnow()
+        _generate_record_pdf(payslip)
+        generated_pdf_key = payslip.pdf_path
+        _record_revision(payslip, actor_id, "updated")
+        _record_payroll_audit(
+            employee.id,
+            actor_id,
+            "payslip_updated",
+            previous=previous,
+            new=_payslip_snapshot(payslip),
+            payslip_id=payslip.id,
+        )
+        db.session.commit()
+    except ValueError as exc:
+        db.session.rollback()
+        if generated_pdf_key:
+            _remove_private_pdf(generated_pdf_key)
+        return jsonify({"message": str(exc)}), 400
+    except OSError:
+        db.session.rollback()
+        if generated_pdf_key:
+            _remove_private_pdf(generated_pdf_key)
+        current_app.logger.exception("Payslip PDF could not be stored.")
+        return jsonify({"message": "Could not generate the payslip PDF."}), 500
+    except SQLAlchemyError:
+        db.session.rollback()
+        if generated_pdf_key:
+            _remove_private_pdf(generated_pdf_key)
+        current_app.logger.exception("Manager payslip LOP update could not be saved.")
+        return jsonify({"message": "Could not save this payslip."}), 500
+
+    return jsonify(payslip.to_dict())
+
+
 def _remove_private_pdf(key):
     path = _private_pdf_path(key)
     if path and os.path.isfile(path):
@@ -2173,7 +2396,28 @@ def download_payslip_pdf(payslip_id):
         return jsonify({"message": "You do not have permission to download this payslip."}), 403
     path = _stored_pdf_path(payslip.pdf_path)
     if not path or not os.path.isfile(path):
-        return jsonify({"message": "Payslip PDF is unavailable."}), 404
+        if payslip.pdf_is_uploaded:
+            return jsonify({"message": "Payslip PDF is unavailable."}), 404
+        generated_pdf_key = None
+        try:
+            _generate_record_pdf(payslip)
+            generated_pdf_key = payslip.pdf_path
+            path = _stored_pdf_path(generated_pdf_key)
+            if not path or not os.path.isfile(path):
+                raise OSError("Regenerated payslip PDF was not created.")
+            db.session.commit()
+        except (OSError, ValueError):
+            db.session.rollback()
+            if generated_pdf_key:
+                _remove_private_pdf(generated_pdf_key)
+            current_app.logger.exception("Missing payslip PDF could not be regenerated.")
+            return jsonify({"message": "Could not generate the payslip PDF."}), 500
+        except SQLAlchemyError:
+            db.session.rollback()
+            if generated_pdf_key:
+                _remove_private_pdf(generated_pdf_key)
+            current_app.logger.exception("Regenerated payslip PDF could not be saved.")
+            return jsonify({"message": "Could not save the regenerated payslip PDF."}), 500
     download_name = secure_filename(
         f"{(payslip.employee_info or {}).get('employee_code', payslip.user_id)}_{payslip.year}_{payslip.month:02d}.pdf"
     )

@@ -18,7 +18,7 @@ class TestConfig(Config):
 
 from app import create_app
 from app.extensions import db
-from app.models import Payslip, User
+from app.models import Payslip, SalaryStructure, SalaryTemplate, User
 from app.utils.payslip_pdf import COMPANY_THEMES
 import pdfplumber
 from app.roles import (
@@ -116,6 +116,45 @@ with app.app_context():
     check("Finance creates a draft payslip", response.status_code == 201, response.get_json())
     draft = response.get_json()
     payslip_id = draft["id"]
+    team_template = SalaryTemplate(
+        name="Direct Report Template",
+        company_name="Acknowledger First Pvt Ltd",
+        created_by=finance.id,
+    )
+    other_template = SalaryTemplate(
+        name="Other Employee Template",
+        company_name="Acknowledger First Pvt Ltd",
+        created_by=finance.id,
+    )
+    db.session.add_all([team_template, other_template])
+    db.session.flush()
+    db.session.add_all([
+        SalaryStructure(user_id=employee.id, salary_template_id=team_template.id),
+        SalaryStructure(user_id=other_employee.id, salary_template_id=other_template.id),
+    ])
+    db.session.commit()
+    manager_headers = readonly_headers[1]
+    team_people = client.get("/api/payroll/manager/people", headers=manager_headers)
+    check(
+        "Manager sees only active direct reports",
+        team_people.status_code == 200
+        and [person["id"] for person in team_people.get_json()] == [employee.id],
+    )
+    team_templates = client.get("/api/payroll/manager/templates", headers=manager_headers)
+    check(
+        "Manager sees only templates assigned to direct reports",
+        team_templates.status_code == 200
+        and [item["id"] for item in team_templates.get_json()] == [team_template.id],
+    )
+    team_payslips = client.get("/api/payroll/manager/payslips", headers=manager_headers)
+    check(
+        "Manager can see a direct report's draft payslip",
+        team_payslips.status_code == 200
+        and [item["id"] for item in team_payslips.get_json()] == [payslip_id],
+    )
+    check("Employee cannot access manager template data", client.get(
+        "/api/payroll/manager/templates", headers=employee_headers,
+    ).status_code == 403)
     check("earnings and deductions total correctly", draft["gross_earnings"] == 1500 and draft["total_deductions"] == 125)
     check("net pay and amount in words are calculated", draft["net_pay"] == 1375 and "One Thousand Three Hundred Seventy Five" in draft["amount_in_words"])
     check("company assignment defaults to AFPL", draft["company_name"] == "Acknowledger First Pvt Ltd")
@@ -126,15 +165,46 @@ with app.app_context():
     with pdfplumber.open(private_pdf) as document:
         pdf_text = document.pages[0].extract_text()
         check("generated PDF is A4 and includes company and amount words", abs(document.pages[0].width - 595.28) < 1 and "Acknowledger First Pvt Ltd" in pdf_text and "One Thousand Three Hundred Seventy Five Rupees" in pdf_text)
+        check(
+            "payslip shows pay-period dates after working days",
+            "Total Working Days" in pdf_text
+            and "From Date" in pdf_text
+            and "2026-06-01" in pdf_text
+            and "To Date" in pdf_text
+            and "2026-06-30" in pdf_text,
+        )
 
-        negative_amount = {
-            **initial,
-            "month": 10,
-            "earnings": [{"name": "Invalid negative", "amount": -1}],
-        }
-        check("negative amounts are rejected", client.post(
-            "/api/payroll/payslips", headers=finance_headers, json=negative_amount,
-        ).status_code == 400)
+    os.remove(private_pdf)
+    inline_pdf_response = client.get(
+        f"/api/payroll/payslips/{payslip_id}/pdf?inline=1", headers=finance_headers,
+    )
+    regenerated_payslip = db.session.get(Payslip, payslip_id)
+    regenerated_pdf = os.path.join(TestConfig.PAYSLIP_FOLDER, regenerated_payslip.pdf_path)
+    check(
+        "missing generated PDF is regenerated for preview",
+        inline_pdf_response.status_code == 200
+        and inline_pdf_response.mimetype == "application/pdf"
+        and "inline" in inline_pdf_response.headers.get("Content-Disposition", "")
+        and inline_pdf_response.data.startswith(b"%PDF")
+        and os.path.isfile(regenerated_pdf),
+    )
+    downloaded_pdf_response = client.get(
+        f"/api/payroll/payslips/{payslip_id}/pdf", headers=finance_headers,
+    )
+    check(
+        "regenerated PDF downloads as an attachment",
+        downloaded_pdf_response.status_code == 200
+        and "attachment" in downloaded_pdf_response.headers.get("Content-Disposition", ""),
+    )
+
+    negative_amount = {
+        **initial,
+        "month": 10,
+        "earnings": [{"name": "Invalid negative", "amount": -1}],
+    }
+    check("negative amounts are rejected", client.post(
+        "/api/payroll/payslips", headers=finance_headers, json=negative_amount,
+    ).status_code == 400)
 
     response = client.get(f"/api/payroll/payslips/{employee.id}", headers=employee_headers)
     check("employee cannot see a draft", response.status_code == 200 and response.get_json() == [])
@@ -195,6 +265,50 @@ with app.app_context():
     check("Operations can edit a draft payslip", operations_edit.status_code == 200)
     response = client.put(f"/api/payroll/payslips/{payslip_id}", headers=finance_headers, json=edit_payload)
     check("Finance edits a draft payslip", response.status_code == 200 and response.get_json()["net_pay"] == 1575)
+    lop_edit = client.put(
+        f"/api/payroll/payslips/{payslip_id}",
+        headers=finance_headers,
+        json={
+            **edit_payload,
+            "lop_days": 2,
+            "deductions": [
+                {"name": "Custom Deduction", "amount": 125},
+                {"name": "Absent", "amount": 56.67},
+            ],
+        },
+    )
+    lop_updated = lop_edit.get_json()
+    lop_deductions = {row["name"]: row["amount"] for row in lop_updated["deductions"]}
+    check(
+        "editing LOP recalculates the absent deduction and paid days",
+        lop_edit.status_code == 200
+        and lop_updated["lop_days"] == 2
+        and lop_updated["total_paid_days"] == 28
+        and abs(lop_deductions["Absent"] - 113.33) < 0.001
+        and abs(lop_updated["net_pay"] - 1461.67) < 0.001,
+    )
+    check("Manager cannot submit fields beyond LOP days", client.put(
+        f"/api/payroll/manager/payslips/{payslip_id}/lop",
+        headers=manager_headers,
+        json={"lop_days": 3, "net_pay": 0},
+    ).status_code == 400)
+    manager_lop_edit = client.put(
+        f"/api/payroll/manager/payslips/{payslip_id}/lop",
+        headers=manager_headers,
+        json={"lop_days": 3},
+    )
+    manager_lop_updated = manager_lop_edit.get_json()
+    manager_lop_deductions = {
+        row["name"]: row["amount"] for row in manager_lop_updated["deductions"]
+    }
+    check(
+        "Manager LOP edit recalculates deduction and paid days",
+        manager_lop_edit.status_code == 200
+        and manager_lop_updated["lop_days"] == 3
+        and manager_lop_updated["total_paid_days"] == 27
+        and abs(manager_lop_deductions["Absent"] - 170) < 0.001
+        and abs(manager_lop_updated["net_pay"] - 1405) < 0.001,
+    )
 
     uploaded_bytes = b"%PDF-1.4\n% Existing signed payslip\n%%EOF\n"
     response = client.post(
@@ -205,6 +319,11 @@ with app.app_context():
     )
     check("Finance uploads a PDF", response.status_code == 200 and response.get_json()["pdf_is_uploaded"])
     uploaded = response.get_json()
+    check("Manager cannot edit a payslip with an uploaded PDF", client.put(
+        f"/api/payroll/manager/payslips/{payslip_id}/lop",
+        headers=manager_headers,
+        json={"lop_days": 2},
+    ).status_code == 409)
     upload_path = os.path.join(TestConfig.PAYSLIP_FOLDER, uploaded["pdf_path"])
     check("uploaded PDF is private", os.path.isfile(upload_path) and "uploads" in uploaded["pdf_path"])
     check("invalid upload extension is rejected", client.post(
@@ -386,6 +505,11 @@ with app.app_context():
             check(f"{company_name} PDF uses the assigned company header", header_matches)
         if month == 7:
             foreign_payslip_id = response.get_json()["id"]
+            check("Manager cannot edit a non-report's payslip", client.put(
+                f"/api/payroll/manager/payslips/{foreign_payslip_id}/lop",
+                headers=manager_headers,
+                json={"lop_days": 2},
+            ).status_code == 403)
             check("Finance publishes another employee's payslip", client.post(
                 f"/api/payroll/payslips/{foreign_payslip_id}/publish",
                 headers=finance_headers,

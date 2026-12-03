@@ -1,6 +1,9 @@
 import { useEffect, useRef, useState } from "react";
+import { useNavigate } from "react-router-dom";
 import client from "../api/client";
+import Badge from "./Badge";
 import Loader from "./Loader";
+import PayslipDetailModal from "./PayslipDetailModal";
 import PayslipManagement from "./PayslipManagement";
 import { PAYROLL_COMPANIES, PAYROLL_COMPANY_LABELS } from "../config/companies";
 import { partitionEmployeesByExistingPayslip } from "../utils/salaryStructure";
@@ -16,7 +19,7 @@ const PAYROLL_SECTIONS = [
 ];
 const EARNINGS_FIELDS = [
   { name: "Basic", field: "basic_pct", unit: "%" },
-  { name: "ERA", field: "hra_pct", unit: "%" },
+  { name: "HRA", field: "hra_pct", unit: "%" },
   { name: "Special Allowance", field: "special_allowance_pct", unit: "%" },
   { name: "Other Allowance", field: "other_allowance_pct", unit: "%" },
   { name: "Transport", field: "transport_flat", unit: "₹" },
@@ -71,13 +74,24 @@ const amount = (value) => `₹${Number(value || 0).toLocaleString("en-IN", {
   maximumFractionDigits: 2,
 })}`;
 
-export default function SalaryStructuresWorkspace({ canGeneratePayslips = true }) {
+export default function SalaryStructuresWorkspace({
+  canGeneratePayslips = true,
+  canEditPayslips = canGeneratePayslips,
+  managerMode = false,
+  initialSection,
+  initialPayslipMonth,
+  initialPayslipYear,
+}) {
+  const navigate = useNavigate();
   const now = new Date();
   const applyCandidatesRequestId = useRef(0);
-  const [activeSection, setActiveSection] = useState("create-template");
+  const [activeSection, setActiveSection] = useState(
+    PAYROLL_SECTIONS.some((section) => section.id === initialSection)
+      ? initialSection
+      : managerMode ? "saved-templates" : "create-template",
+  );
   const [templates, setTemplates] = useState([]);
   const [assignedEmployees, setAssignedEmployees] = useState([]);
-  const [expandedTemplateId, setExpandedTemplateId] = useState(null);
   const [loadingTemplates, setLoadingTemplates] = useState(true);
   const [loadError, setLoadError] = useState("");
   const [editingTemplateId, setEditingTemplateId] = useState(null);
@@ -101,14 +115,46 @@ export default function SalaryStructuresWorkspace({ canGeneratePayslips = true }
   const [applyNotice, setApplyNotice] = useState("");
   const [payrollMonth, setPayrollMonth] = useState(now.getMonth() + 1);
   const [payrollYear, setPayrollYear] = useState(now.getFullYear());
+  const [savedPayslipMonth, setSavedPayslipMonth] = useState(
+    Number(initialPayslipMonth) >= 1 && Number(initialPayslipMonth) <= 12
+      ? Number(initialPayslipMonth)
+      : now.getMonth() + 1,
+  );
+  const [savedPayslipYear, setSavedPayslipYear] = useState(
+    Number(initialPayslipYear) >= 2000 && Number(initialPayslipYear) <= 2200
+      ? Number(initialPayslipYear)
+      : now.getFullYear(),
+  );
+  const [savedTemplateSearch, setSavedTemplateSearch] = useState("");
+  const [templatePayslips, setTemplatePayslips] = useState([]);
+  const [loadingTemplatePayslips, setLoadingTemplatePayslips] = useState(false);
+  const [templatePayslipError, setTemplatePayslipError] = useState("");
+  const [selectedPayslip, setSelectedPayslip] = useState(null);
+  const [editingManagerPayslip, setEditingManagerPayslip] = useState(null);
+  const [managerLopDays, setManagerLopDays] = useState("");
+  const [managerLopSaving, setManagerLopSaving] = useState(false);
+  const [managerLopError, setManagerLopError] = useState("");
+  const [managerLopNotice, setManagerLopNotice] = useState("");
   const [generationVersion, setGenerationVersion] = useState(0);
   const [arrearsEmployeeSearch, setArrearsEmployeeSearch] = useState("");
 
   useEffect(() => {
+    if (PAYROLL_SECTIONS.some((section) => section.id === initialSection)) {
+      setActiveSection(initialSection);
+    }
+    if (Number(initialPayslipMonth) >= 1 && Number(initialPayslipMonth) <= 12) {
+      setSavedPayslipMonth(Number(initialPayslipMonth));
+    }
+    if (Number(initialPayslipYear) >= 2000 && Number(initialPayslipYear) <= 2200) {
+      setSavedPayslipYear(Number(initialPayslipYear));
+    }
+  }, [initialSection, initialPayslipMonth, initialPayslipYear]);
+
+  useEffect(() => {
     let active = true;
     Promise.all([
-      client.get("/payroll/templates"),
-      client.get("/payroll/people"),
+      client.get(managerMode ? "/payroll/manager/templates" : "/payroll/templates"),
+      client.get(managerMode ? "/payroll/manager/people" : "/payroll/people"),
     ])
       .then(([templatesResponse, employeesResponse]) => {
         if (!active) return;
@@ -126,7 +172,34 @@ export default function SalaryStructuresWorkspace({ canGeneratePayslips = true }
     return () => {
       active = false;
     };
-  }, []);
+  }, [managerMode]);
+
+  useEffect(() => {
+    if (activeSection !== "saved-templates") return undefined;
+    let active = true;
+    setLoadingTemplatePayslips(true);
+    setTemplatePayslipError("");
+    setTemplatePayslips([]);
+    client.get(managerMode ? "/payroll/manager/payslips" : "/payroll/payslips", {
+      params: { month: savedPayslipMonth, year: savedPayslipYear },
+    })
+      .then(({ data }) => {
+        if (active) setTemplatePayslips(data);
+      })
+      .catch((requestError) => {
+        if (active) {
+          setTemplatePayslipError(
+            requestError?.response?.data?.message || "Could not load payslips for this month.",
+          );
+        }
+      })
+      .finally(() => {
+        if (active) setLoadingTemplatePayslips(false);
+      });
+    return () => {
+      active = false;
+    };
+  }, [activeSection, savedPayslipMonth, savedPayslipYear, generationVersion, managerMode]);
 
   const updateForm = (field, value) => {
     setForm((current) => ({ ...current, [field]: value }));
@@ -542,6 +615,20 @@ export default function SalaryStructuresWorkspace({ canGeneratePayslips = true }
   const assignedToTemplate = (templateId) => assignedEmployees.filter(
     (employee) => employee.salary_structure?.salary_template_id === templateId,
   );
+  const templateSearchTerm = savedTemplateSearch.trim().toLowerCase();
+  const visibleTemplates = templates.filter((template) => {
+    if (!templateSearchTerm) return true;
+    return [
+      template.name,
+      template.description,
+      template.company_name,
+      PAYROLL_COMPANY_LABELS[template.company_name],
+      ...assignedToTemplate(template.id).map((employee) => employee.full_name),
+    ].some((value) => String(value || "").toLowerCase().includes(templateSearchTerm));
+  });
+  const payslipsByEmployee = new Map(
+    templatePayslips.map((payslip) => [Number(payslip.user_id), payslip]),
+  );
   const arrearsEmployeeOptions = assignedEmployees.filter(
     (employee) => employee.company_name === form.company_name,
   );
@@ -577,6 +664,58 @@ export default function SalaryStructuresWorkspace({ canGeneratePayslips = true }
     }
   };
 
+  const editPayslip = (payslip) => {
+    if (managerMode) {
+      setEditingManagerPayslip(payslip);
+      setManagerLopDays(String(payslip.lop_days ?? 0));
+      setManagerLopError("");
+      setManagerLopNotice("");
+      return;
+    }
+    navigate(`/payroll/manage/${payslip.id}/edit`, {
+      state: {
+        salaryStructureSection: "published-payslips",
+        returnTo: {
+          pathname: "/payroll",
+          state: {
+            salaryStructureSection: "saved-templates",
+            savedPayslipMonth,
+            savedPayslipYear,
+          },
+        },
+      },
+    });
+  };
+
+  const saveManagerLopDays = async (event) => {
+    event.preventDefault();
+    if (!editingManagerPayslip) return;
+    const lopDays = Number(managerLopDays);
+    if (!Number.isFinite(lopDays) || lopDays < 0) {
+      setManagerLopError("Enter a valid non-negative LOP value.");
+      return;
+    }
+    setManagerLopError("");
+    setManagerLopSaving(true);
+    try {
+      const { data } = await client.put(
+        `/payroll/manager/payslips/${editingManagerPayslip.id}/lop`,
+        { lop_days: lopDays },
+      );
+      setTemplatePayslips((current) => current.map((payslip) => (
+        payslip.id === data.id ? data : payslip
+      )));
+      setManagerLopNotice(`${data.employee_name || "Employee"}'s LOP days were updated.`);
+      setEditingManagerPayslip(null);
+    } catch (requestError) {
+      setManagerLopError(
+        requestError?.response?.data?.message || "Could not update this payslip's LOP days.",
+      );
+    } finally {
+      setManagerLopSaving(false);
+    }
+  };
+
   const clearTemplateEditor = () => {
     setEditingTemplateId(null);
     setForm({ ...EMPTY_FORM });
@@ -589,7 +728,10 @@ export default function SalaryStructuresWorkspace({ canGeneratePayslips = true }
       <div className="tag-list section-gap">
         <div className="tag-list" role="tablist" aria-label="Payroll sections">
           {PAYROLL_SECTIONS.filter(
-            (section) => section.id !== "published-payslips" || canGeneratePayslips,
+            (section) => (
+              (!managerMode || section.id === "saved-templates")
+              && (section.id !== "published-payslips" || canGeneratePayslips)
+            ),
           ).map((section) => (
             <button
               key={section.id}
@@ -629,7 +771,11 @@ export default function SalaryStructuresWorkspace({ canGeneratePayslips = true }
             {error && <div className="login-error section-gap" role="alert">{error}</div>}
             {notice && <div className="callout note section-gap" role="status">{notice}</div>}
 
-            <form className="salary-structure-editor" onSubmit={saveTemplate}>
+            <form
+              className="salary-structure-editor"
+              onSubmit={saveTemplate}
+              onChange={() => setNotice("")}
+            >
               <div className="salary-template-period">
                 <div className="form-field">
                   <label htmlFor="salary-template-payroll-month">Payroll month for payslip</label>
@@ -934,7 +1080,7 @@ export default function SalaryStructuresWorkspace({ canGeneratePayslips = true }
               </p>
               <div className="payslip-editor-actions">
                 <button type="submit" className="btn btn-primary" disabled={saving}>
-                  {saving ? "Saving..." : editingTemplateId ? "Update Template" : "Save Template"}
+                  {saving ? "Saving..." : notice ? "Template Saved" : editingTemplateId ? "Update Template" : "Save Template"}
                 </button>
                 <button type="button" className="btn btn-outline" disabled={saving} onClick={resetTemplateEditor}>
                   Clear
@@ -948,28 +1094,91 @@ export default function SalaryStructuresWorkspace({ canGeneratePayslips = true }
           <section className="card section-gap">
             <div className="card-title-row">
               <div>
-                <h2>Saved template</h2>
-                <p className="muted">All reusable salary templates are listed here.</p>
+                <h2>Saved Templates</h2>
+                <p className="muted">
+                  {managerMode
+                    ? "View salary templates and payslips for your direct reports. You can update LOP days only."
+                    : "Search by template, company, or employee. Select a period to see each employee's payslip."}
+                </p>
               </div>
-              <button
-                type="button"
-                className="btn btn-sm btn-primary"
-                onClick={() => {
-                  resetTemplateEditor();
-                  setActiveSection("create-template");
-                }}
-              >
-                Create template
-              </button>
+              {!managerMode && (
+                <button
+                  type="button"
+                  className="btn btn-sm btn-primary"
+                  onClick={() => {
+                    resetTemplateEditor();
+                    setActiveSection("create-template");
+                  }}
+                >
+                  Create template
+                </button>
+              )}
+            </div>
+            <div className="salary-template-period">
+              <div className="form-field">
+                <label htmlFor="saved-template-payslip-month">Payslip month</label>
+                <select
+                  id="saved-template-payslip-month"
+                  value={savedPayslipMonth}
+                  onChange={(event) => setSavedPayslipMonth(Number(event.target.value))}
+                >
+                  {MONTHS.map((name, index) => (
+                    <option key={name} value={index + 1}>{name}</option>
+                  ))}
+                </select>
+              </div>
+              <div className="form-field">
+                <label htmlFor="saved-template-payslip-year">Year</label>
+                <input
+                  id="saved-template-payslip-year"
+                  type="number"
+                  min="2000"
+                  max="2200"
+                  value={savedPayslipYear}
+                  onChange={(event) => setSavedPayslipYear(Number(event.target.value))}
+                />
+              </div>
+              <div className="form-field">
+                <label htmlFor="saved-template-search">Search templates</label>
+                <input
+                  id="saved-template-search"
+                  type="search"
+                  value={savedTemplateSearch}
+                  onChange={(event) => setSavedTemplateSearch(event.target.value)}
+                  placeholder="Template, company, or employee"
+                />
+              </div>
             </div>
             {loadError && <div className="login-error section-gap" role="alert">{loadError}</div>}
             {publishError && <div className="login-error section-gap" role="alert">{publishError}</div>}
             {deleteError && <div className="login-error section-gap" role="alert">{deleteError}</div>}
+            {templatePayslipError && <div className="login-error section-gap" role="alert">{templatePayslipError}</div>}
             {publishNotice && <div className="callout note section-gap" role="status">{publishNotice}</div>}
             {deleteNotice && <div className="callout note section-gap" role="status">{deleteNotice}</div>}
             {applyNotice && <div className="callout note section-gap" role="status">{applyNotice}</div>}
+            {managerLopNotice && <div className="callout note section-gap" role="status">{managerLopNotice}</div>}
+            {!loadingTemplates && templates.length > 0 && (
+              <p className="muted salary-template-results-summary" aria-live="polite">
+                Showing {visibleTemplates.length} of {templates.length} templates · Payslips for {MONTHS[savedPayslipMonth - 1]} {savedPayslipYear}
+              </p>
+            )}
             {loadingTemplates ? <Loader /> : templates.length === 0 ? (
-              <p className="muted">No templates have been saved yet.</p>
+              <p className="muted">
+                {managerMode
+                  ? "No saved templates are assigned to your direct reports."
+                  : "No saved templates yet. Create a template to get started."}
+              </p>
+            ) : visibleTemplates.length === 0 ? (
+              <div className="callout note" role="status">
+                <span>No templates match "{savedTemplateSearch}".</span>
+                <button
+                  type="button"
+                  className="btn btn-sm btn-outline"
+                  onClick={() => setSavedTemplateSearch("")}
+                >
+                  Clear search
+                </button>
+              </div>
             ) : (
               <div className="table-wrap salary-saved-structures-wrap">
                 <table className="data-table salary-saved-structures-table">
@@ -977,16 +1186,15 @@ export default function SalaryStructuresWorkspace({ canGeneratePayslips = true }
                     <tr>
                       <th>Template</th>
                       <th>Company</th>
-                      <th>Assigned Employees</th>
-                      <th>Actions</th>
+                      <th>Employees and payslips · {MONTHS[savedPayslipMonth - 1]} {savedPayslipYear}</th>
+                      {!managerMode && <th>Actions</th>}
                     </tr>
                   </thead>
                   <tbody>
-                    {templates.map((template) => {
+                    {visibleTemplates.map((template) => {
                       const assigned = assignedToTemplate(template.id).sort(
                         (first, second) => String(first.full_name || "").localeCompare(String(second.full_name || "")),
                       );
-                      const employeesExpanded = expandedTemplateId === template.id;
                       const allPublished = assigned.length > 0
                         && assigned.every((employee) => employee.salary_structure_published_at);
                       const arrearsEmployeeIds = getTemplateArrearsEmployeeIds(template);
@@ -1011,41 +1219,59 @@ export default function SalaryStructuresWorkspace({ canGeneratePayslips = true }
                           <td>{PAYROLL_COMPANY_LABELS[template.company_name] || template.company_name || "Company not set"}</td>
                           <td>
                             {assigned.length === 0 ? (
-                              "None"
+                              <span className="muted">No employees assigned</span>
                             ) : (
-                              <>
-                                <span>{`${assigned.length} employee${assigned.length === 1 ? "" : "s"}`}</span>
-                                <button
-                                  type="button"
-                                  className="btn btn-sm btn-outline salary-template-assigned-toggle"
-                                  aria-expanded={employeesExpanded}
-                                  aria-controls={`salary-template-assigned-${template.id}`}
-                                  onClick={() => setExpandedTemplateId(
-                                    employeesExpanded ? null : template.id,
-                                  )}
-                                >
-                                  {employeesExpanded ? "Hide employees" : "View employees"}
-                                </button>
-                                {employeesExpanded && (
-                                  <ul
-                                    id={`salary-template-assigned-${template.id}`}
-                                    className="salary-template-assigned-list"
-                                    aria-label={`Employees assigned to ${template.name}`}
-                                  >
-                                    {assigned.map((employee) => (
-                                      <li key={employee.id}>
-                                        <span>{employee.full_name}</span>
-                                        {employee.employee_code && (
-                                          <small>{employee.employee_code}</small>
+                              <ul
+                                className="salary-template-assigned-list salary-template-employee-payslips"
+                                aria-label={`Employees and payslips for ${template.name}`}
+                              >
+                                {assigned.map((employee) => {
+                                  const payslip = payslipsByEmployee.get(Number(employee.id));
+                                  return (
+                                    <li key={employee.id} className="salary-template-employee-payslip-row">
+                                      <div className="salary-template-employee-payslip-person">
+                                        <strong>{employee.full_name}</strong>
+                                        {employee.employee_code && <small>{employee.employee_code}</small>}
+                                      </div>
+                                      <div className="salary-template-employee-payslip-details">
+                                        {loadingTemplatePayslips ? (
+                                          <span className="muted">Loading payslip...</span>
+                                        ) : templatePayslipError ? (
+                                          <span className="muted">Payslip unavailable</span>
+                                        ) : payslip ? (
+                                          <>
+                                            <Badge status={payslip.status} />
+                                            <span>Net {amount(payslip.net_pay)}</span>
+                                            <button
+                                              type="button"
+                                              className="btn btn-sm btn-outline"
+                                              onClick={() => setSelectedPayslip(payslip)}
+                                            >
+                                              View payslip
+                                            </button>
+                                            {canEditPayslips
+                                              && ["draft", "processed", "published", "updated"].includes(payslip.status)
+                                              && !payslip.pdf_is_uploaded && (
+                                              <button
+                                                type="button"
+                                                className="btn btn-sm btn-outline"
+                                                onClick={() => editPayslip(payslip)}
+                                              >
+                                                {managerMode ? "Edit Absent Days" : "Edit payslip"}
+                                              </button>
+                                            )}
+                                          </>
+                                        ) : (
+                                          <span className="chip orange">Not generated</span>
                                         )}
-                                      </li>
-                                    ))}
-                                  </ul>
-                                )}
-                              </>
+                                      </div>
+                                    </li>
+                                  );
+                                })}
+                              </ul>
                             )}
                           </td>
-                          <td>
+                          {!managerMode && <td>
                             <div className="salary-saved-structure-actions">
                               <button
                                 type="button"
@@ -1088,7 +1314,7 @@ export default function SalaryStructuresWorkspace({ canGeneratePayslips = true }
                                 {deletingTemplateId === template.id ? "Deleting..." : "Delete"}
                               </button>
                             </div>
-                          </td>
+                          </td>}
                         </tr>
                       );
                     })}
@@ -1240,6 +1466,82 @@ export default function SalaryStructuresWorkspace({ canGeneratePayslips = true }
             </div>
           </section>
         </div>
+      )}
+      {editingManagerPayslip && (
+        <div
+          className="modal-overlay"
+          onClick={() => {
+            if (!managerLopSaving) setEditingManagerPayslip(null);
+          }}
+        >
+          <section
+            className="modal-box salary-apply-structure-modal"
+            role="dialog"
+            aria-modal="true"
+            aria-labelledby="manager-lop-edit-title"
+            onClick={(event) => event.stopPropagation()}
+          >
+            <div className="salary-apply-structure-header">
+              <div>
+                <h3 id="manager-lop-edit-title">Edit Absent Days</h3>
+                <p className="muted">
+                  {editingManagerPayslip.employee_name} · {MONTHS[editingManagerPayslip.month - 1]} {editingManagerPayslip.year}
+                </p>
+              </div>
+              <button
+                type="button"
+                className="salary-employee-search-clear"
+                aria-label="Close LOP editor"
+                title="Close"
+                onClick={() => setEditingManagerPayslip(null)}
+                disabled={managerLopSaving}
+              >
+                &times;
+              </button>
+            </div>
+            {managerLopError && <div className="login-error section-gap" role="alert">{managerLopError}</div>}
+            <form onSubmit={saveManagerLopDays}>
+              <div className="form-field">
+                <label htmlFor="manager-lop-days">Absent Days (LOP)</label>
+                <input
+                  id="manager-lop-days"
+                  type="number"
+                  min="0"
+                  max={Math.min(
+                    Number(editingManagerPayslip.total_working_days || 0),
+                    new Date(editingManagerPayslip.year, editingManagerPayslip.month, 0).getDate(),
+                  )}
+                  step="0.01"
+                  value={managerLopDays}
+                  onChange={(event) => setManagerLopDays(event.target.value)}
+                  required
+                />
+              </div>
+              <p className="muted">
+                The Absent deduction and paid days are recalculated automatically.
+              </p>
+              <div className="payslip-editor-actions">
+                <button
+                  type="button"
+                  className="btn btn-outline"
+                  onClick={() => setEditingManagerPayslip(null)}
+                  disabled={managerLopSaving}
+                >
+                  Cancel
+                </button>
+                <button type="submit" className="btn btn-primary" disabled={managerLopSaving}>
+                  {managerLopSaving ? "Saving..." : "Save LOP"}
+                </button>
+              </div>
+            </form>
+          </section>
+        </div>
+      )}
+      {selectedPayslip && (
+        <PayslipDetailModal
+          payslip={selectedPayslip}
+          onClose={() => setSelectedPayslip(null)}
+        />
       )}
     </div>
   );
