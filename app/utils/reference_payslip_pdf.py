@@ -202,7 +202,7 @@ def _component_table(
     return bottom
 
 
-def _employee_details(employee, working, paid, days_on_leave, lop, variant):
+def _employee_details(employee, working, paid, days_on_leave, lop, variant, month, year):
     left = [
         ("Employee Name", employee.get("full_name")),
         ("Employee ID", employee.get("employee_code")),
@@ -214,8 +214,11 @@ def _employee_details(employee, working, paid, days_on_leave, lop, variant):
         ("Location", employee.get("location")),
         ("PAN", employee.get("pan")),
     ]
+    last_day = calendar.monthrange(year, month)[1]
     right = [
         ("Total Working Days", working),
+        ("From Date", f"{year:04d}-{month:02d}-01"),
+        ("To Date", f"{year:04d}-{month:02d}-{last_day:02d}"),
         ("Total Leaves", days_on_leave),
         ("LOP", lop),
         ("Total Paid Days", paid),
@@ -229,9 +232,12 @@ def _employee_details(employee, working, paid, days_on_leave, lop, variant):
     return left, right
 
 
-def _draw_details(c, employee, working, paid, days_on_leave, lop, primary, variant, top=640):
+def _draw_details(c, employee, working, paid, days_on_leave, lop, primary, variant, month, year, top=640):
     x, width = 20, PAGE_WIDTH - 40
-    rows = max(len(_employee_details(employee, working, paid, days_on_leave, lop, variant)[0]), 9)
+    left, right = _employee_details(
+        employee, working, paid, days_on_leave, lop, variant, month, year,
+    )
+    rows = max(len(left), len(right), 9)
     row_height = 12
     height = rows * row_height + 18
     bottom = top - height
@@ -252,7 +258,6 @@ def _draw_details(c, employee, working, paid, days_on_leave, lop, primary, varia
     c.setLineWidth(1)
     c.line(PAGE_WIDTH / 2, bottom + 10, PAGE_WIDTH / 2, top - 10)
 
-    left, right = _employee_details(employee, working, paid, days_on_leave, lop, variant)
     c.setFont("Helvetica", 8.3)
     for index in range(rows):
         y = top - 14 - index * row_height
@@ -407,7 +412,7 @@ def generate_reference_payslip_pdf(
 
     details_bottom = _draw_details(
         c, employee_info, total_working_days, total_paid_days, days_on_leave, lop_days,
-        primary, variant, top=details_top,
+        primary, variant, month, year, top=details_top,
     )
     tables_top = min(tables_top, details_bottom - 15)
     c.setFillColor(primary)

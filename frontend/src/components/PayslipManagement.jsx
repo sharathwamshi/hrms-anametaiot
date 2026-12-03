@@ -43,6 +43,19 @@ function emptyDraft(month, year) {
   };
 }
 
+function withManualLopDefault(preview, currentDraft, resetLop = false) {
+  const currentAbsent = currentDraft?.deductions?.find((item) => item.name === "Absent");
+  return {
+    ...preview,
+    lop_days: resetLop ? 0 : currentDraft?.lop_days ?? 0,
+    deductions: (preview.deductions || []).map((item) => (
+      item.name === "Absent"
+        ? { ...item, amount: resetLop ? 0 : (currentAbsent?.amount ?? 0) }
+        : item
+    )),
+  };
+}
+
 export default function PayslipManagement({
   defaultMonth,
   defaultYear,
@@ -55,14 +68,26 @@ export default function PayslipManagement({
   const navigate = useNavigate();
   const location = useLocation();
   const { payslipId } = useParams();
+  const savedTemplateReturn = location.state?.returnTo;
+  const isReturningToSavedTemplates = (
+    savedTemplateReturn?.pathname === "/payroll"
+    && savedTemplateReturn.state?.salaryStructureSection === "saved-templates"
+  );
+  const returnFromEditor = () => {
+    if (savedTemplateReturn?.pathname === "/payroll") {
+      navigate("/payroll", { state: savedTemplateReturn.state });
+      return;
+    }
+    navigate("/payroll/manage");
+  };
   const isEditor = location.pathname.endsWith("/create") || Boolean(payslipId);
   const [payslips, setPayslips] = useState([]);
   const [loading, setLoading] = useState(true);
   const [month, setMonth] = useState(
-    allPeriods ? "" : defaultMonth || new Date().getMonth() + 1,
+    allPeriods ? (defaultMonth ?? "") : defaultMonth || new Date().getMonth() + 1,
   );
   const [year, setYear] = useState(
-    allPeriods ? "" : defaultYear || new Date().getFullYear(),
+    allPeriods ? (defaultYear ?? "") : defaultYear || new Date().getFullYear(),
   );
   const [company, setCompany] = useState("");
   const [search, setSearch] = useState("");
@@ -190,7 +215,7 @@ export default function PayslipManagement({
           user_ids: [employee.id],
         }).then(({ data }) => setDraft((current) => ({
           ...current,
-          ...data.previews[0],
+          ...withManualLopDefault(data.previews[0], current || newDraft, true),
           employee_info: employee.employee_info || data.previews[0].employee_info,
         }))).catch((err) => setError(err?.response?.data?.message || "Could not load attendance and salary information."));
       }
@@ -325,7 +350,7 @@ export default function PayslipManagement({
       });
       setDraft((current) => ({
         ...current,
-        ...data.previews[0],
+        ...withManualLopDefault(data.previews[0], current, !current?.id),
         id: current.id,
         employee_info: person.employee_info || data.previews[0].employee_info,
       }));
@@ -334,7 +359,30 @@ export default function PayslipManagement({
     }
   };
 
-  const setField = (field, value) => setDraft((current) => ({ ...current, [field]: value }));
+  const setField = (field, value) => setDraft((current) => {
+    const updated = { ...current, [field]: value };
+    if (field !== "lop_days" || String(value).trim() === "") return updated;
+
+    const lopDays = Number(value);
+    if (!Number.isFinite(lopDays) || lopDays < 0) return updated;
+    const daysInMonth = new Date(Number(current.year), Number(current.month), 0).getDate();
+    const gross = (current.earnings || []).reduce(
+      (total, item) => total + Number(item.amount || 0),
+      0,
+    );
+    const absentAmount = Number((gross * lopDays / daysInMonth).toFixed(2));
+    let hasAbsentDeduction = false;
+    updated.deductions = (current.deductions || []).map((item) => {
+      if (item.name.trim().toLowerCase() !== "absent") return item;
+      hasAbsentDeduction = true;
+      return { ...item, amount: absentAmount };
+    });
+    if (!hasAbsentDeduction) {
+      updated.deductions = [...updated.deductions, { name: "Absent", amount: absentAmount }];
+    }
+    updated.total_paid_days = Math.max(0, daysInMonth - lopDays);
+    return updated;
+  });
   const setEmployeeField = (field, value) => setDraft((current) => ({
     ...current,
     employee_info: { ...current.employee_info, [field]: value },
@@ -430,7 +478,7 @@ export default function PayslipManagement({
       });
       setDraft((current) => ({
         ...current,
-        ...data.previews[0],
+        ...withManualLopDefault(data.previews[0], current),
         id: current.id,
         employee_info: current.employee_info,
       }));
@@ -479,7 +527,7 @@ export default function PayslipManagement({
       if (savedPayslip) setDraft(savedPayslip);
       if (publishAfterSave && savedId) {
         await client.post(`/payroll/payslips/${savedId}/publish`);
-        navigate("/payroll/manage");
+        returnFromEditor();
         return;
       }
       if (downloadAfterSave && savedId) {
@@ -494,7 +542,7 @@ export default function PayslipManagement({
         link.click();
         window.setTimeout(() => URL.revokeObjectURL(objectUrl), 60_000);
       } else if (!downloadAfterSave) {
-        navigate("/payroll/manage");
+        returnFromEditor();
       }
     } catch (err) {
       setError(err?.response?.data?.message || "Could not save this payslip.");
@@ -771,7 +819,9 @@ export default function PayslipManagement({
               <h2>{draft.id ? "Edit Payslip" : "Create New Payslip"}</h2>
               <p className="muted">{draft.company_name} · {draft.id ? draft.status : "Draft"}</p>
             </div>
-            <button type="button" className="btn btn-outline" onClick={() => navigate("/payroll/manage")}>Back to Management</button>
+            <button type="button" className="btn btn-outline" onClick={returnFromEditor}>
+              {isReturningToSavedTemplates ? "Back to Saved Templates" : "Back to Management"}
+            </button>
           </div>
           {error && <div className="login-error" role="alert">{error}</div>}
           {notice && <p className="muted" role="status">{notice}</p>}
@@ -881,7 +931,19 @@ export default function PayslipManagement({
                     <div className="form-field"><label>Present Days</label><input type="number" min="0" max="31" step="0.5" value={draft.days_present} onChange={(event) => setField("days_present", event.target.value)} /></div>
                     <div className="form-field"><label>Total Paid Days</label><input type="number" min="0" max="31" step="0.5" value={draft.total_paid_days} onChange={(event) => setField("total_paid_days", event.target.value)} /></div>
                     <div className="form-field"><label>Total Leaves</label><input type="number" value={draft.days_on_leave || 0} readOnly /></div>
-                    <div className="form-field"><label>LOP Days</label><input type="number" min="0" max="31" step="0.5" value={draft.lop_days} onChange={(event) => setField("lop_days", event.target.value)} /></div>
+                    <div className="form-field">
+                      <label>Absent Days (LOP)</label>
+                      <input
+                        type="number"
+                        min="0"
+                        max={draft.total_working_days}
+                        step="0.5"
+                        aria-label="Absent days"
+                        value={draft.lop_days}
+                        onChange={(event) => setField("lop_days", event.target.value)}
+                      />
+                      <small className="muted">The Absent deduction and paid days update automatically.</small>
+                    </div>
                   </div>
                 </section>
                 <div className="payslip-components-grid">
@@ -893,13 +955,39 @@ export default function PayslipManagement({
                       <div className="card-title-row"><h3>{label}</h3><button type="button" className="btn btn-sm btn-outline" onClick={() => addComponent(field)}>+ Add component</button></div>
                       {draft[field].map((item, index) => ({ item, index }))
                         .filter(({ item }) => field !== "earnings" || !isArrearsComponent(item))
-                        .map(({ item, index }) => (
-                        <div className="payslip-component-row" key={`${field}-${index}`}>
-                          <input aria-label={`${label} component name`} value={item.name} onChange={(event) => setComponent(field, index, "name", event.target.value)} placeholder="Component name" />
-                          <input aria-label={`${label} amount`} type="number" min="0" step="0.01" value={item.amount} onChange={(event) => setComponent(field, index, "amount", event.target.value)} />
-                          <button type="button" className="btn btn-sm btn-outline" aria-label={`Remove ${label} component`} onClick={() => removeComponent(field, index)}>Remove</button>
-                        </div>
-                      ))}
+                        .map(({ item, index }) => {
+                          const isAbsentDeduction = field === "deductions"
+                            && item.name.trim().toLowerCase() === "absent";
+                          return (
+                            <div className="payslip-component-row" key={`${field}-${index}`}>
+                              <input
+                                aria-label={`${label} component name`}
+                                value={item.name}
+                                readOnly={isAbsentDeduction}
+                                onChange={(event) => setComponent(field, index, "name", event.target.value)}
+                                placeholder="Component name"
+                              />
+                              <input
+                                aria-label={`${label} amount`}
+                                type="number"
+                                min="0"
+                                step="0.01"
+                                value={item.amount}
+                                readOnly={isAbsentDeduction}
+                                onChange={(event) => setComponent(field, index, "amount", event.target.value)}
+                              />
+                              <button
+                                type="button"
+                                className="btn btn-sm btn-outline"
+                                aria-label={`Remove ${label} component`}
+                                disabled={isAbsentDeduction}
+                                onClick={() => removeComponent(field, index)}
+                              >
+                                Remove
+                              </button>
+                            </div>
+                          );
+                        })}
                       <strong>Total {label}: ₹{amount(total)}</strong>
                     </section>
                   ))}
@@ -985,7 +1073,7 @@ export default function PayslipManagement({
               </>
             )}
             <div className="payslip-editor-actions">
-              <button type="button" className="btn btn-outline" onClick={() => navigate("/payroll/manage")}>Cancel</button>
+              <button type="button" className="btn btn-outline" onClick={returnFromEditor}>Cancel</button>
               <button type="button" className="btn btn-outline" disabled={!draft.user_id || saving} onClick={previewDraft}>Preview Payslip</button>
               <button type="submit" className="btn btn-primary" disabled={saving || !draft.user_id}>{saving ? "Saving..." : draft.id ? "Update Payslip" : "Save as Draft"}</button>
               <button type="button" className="btn btn-success" disabled={saving || !draft.user_id || draft.status === "paid"} onClick={publish}>{draft.status === "published" || draft.status === "updated" ? "Publish Update" : "Publish Payslip"}</button>

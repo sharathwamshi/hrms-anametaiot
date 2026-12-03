@@ -21,7 +21,7 @@ class TestConfig(Config):
 from app import create_app
 from app.extensions import db
 from app.models import Attendance, Payslip, SalaryStructure, SalaryTemplate, User
-from app.roles import EMPLOYEE, FINANCE_ACCOUNTS, OPERATIONS
+from app.roles import EMPLOYEE, FINANCE_ACCOUNTS, MANAGER, OPERATIONS
 
 
 app = create_app(TestConfig)
@@ -45,8 +45,10 @@ with app.app_context():
     db.create_all()
     finance = create_user("FIN1", "Finance User", FINANCE_ACCOUNTS)
     operations = create_user("OPS1", "Operations User", OPERATIONS)
+    manager = create_user("MGR1", "Manager User", MANAGER)
     employee = create_user("EMP1", "Employee One", EMPLOYEE)
     second_employee = create_user("EMP2", "Employee Two", EMPLOYEE)
+    employee.manager_id = manager.id
     employee.employee_category = "full_time"
     second_employee.employee_category = "full_time"
     db.session.add_all([
@@ -97,11 +99,40 @@ with app.app_context():
     )
     operations_headers = {"Authorization": f"Bearer {operations_login.get_json()['access_token']}"}
 
+    manager_login = client.post(
+        "/api/auth/login",
+        json={"email": manager.email, "password": "test-password"},
+    )
+    manager_headers = {"Authorization": f"Bearer {manager_login.get_json()['access_token']}"}
+
     employee_login = client.post(
         "/api/auth/login",
         json={"email": employee.email, "password": "test-password"},
     )
     employee_headers = {"Authorization": f"Bearer {employee_login.get_json()['access_token']}"}
+
+    manager_ctc_people = client.get("/api/payroll/people/ctc", headers=manager_headers)
+    assert manager_ctc_people.status_code == 200
+    assert [person["id"] for person in manager_ctc_people.get_json()] == [employee.id]
+    manager_ctc_update = client.patch(
+        f"/api/payroll/people/{employee.id}/ctc",
+        headers=manager_headers,
+        json={"annual_ctc": 1_300_000},
+    )
+    assert manager_ctc_update.status_code == 200
+    assert manager_ctc_update.get_json()["annual_ctc"] == 1_300_000
+    out_of_team_ctc_update = client.patch(
+        f"/api/payroll/people/{second_employee.id}/ctc",
+        headers=manager_headers,
+        json={"annual_ctc": 1_400_000},
+    )
+    assert out_of_team_ctc_update.status_code == 403
+    restore_manager_ctc = client.patch(
+        f"/api/payroll/people/{employee.id}/ctc",
+        headers=manager_headers,
+        json={"annual_ctc": 1_200_000},
+    )
+    assert restore_manager_ctc.status_code == 200
 
     profile_update = client.put(
         f"/api/payroll/people/{employee.id}/payroll-profile",
@@ -296,7 +327,7 @@ with app.app_context():
     with pdfplumber.open(os.path.join(TestConfig.PAYSLIP_FOLDER, payslip.pdf_path)) as document:
         pdf_text = document.pages[0].extract_text()
     for component in (
-        "Basic Salary", "ERA", "Special Allowance", "Other Allowance", "Transport",
+        "Basic Salary", "HRA", "Special Allowance", "Other Allowance", "Transport",
         "Employee PF", "Insurance", "Professional Tax", "TDS", "Employer PF", "Absent",
         "Arrears - Prior period", "YTD", "MTD", "Amount in Words",
     ):
