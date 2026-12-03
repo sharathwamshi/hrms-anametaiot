@@ -171,6 +171,7 @@ export default function Employees() {
     e.preventDefault();
     setError("");
     const payload = { ...form };
+    payload.department_id = form.department_id ? Number(form.department_id) : null;
     if (!canManageCtc || String(form.annual_ctc).trim() === "") {
       delete payload.annual_ctc;
     } else {

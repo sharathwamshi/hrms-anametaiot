@@ -235,6 +235,20 @@ def create_employee():
     company_name = payload.get("company_name")
     if company_name is not None and company_name not in PAYROLL_COMPANIES:
         return jsonify({"message": "Select one of the supported companies."}), 400
+    department_id = payload.get("department_id")
+    if department_id in (None, ""):
+        department_id = None
+    else:
+        if isinstance(department_id, bool) or (
+            isinstance(department_id, float) and not department_id.is_integer()
+        ):
+            return jsonify({"message": "Select a valid department."}), 400
+        try:
+            department_id = int(department_id)
+        except (TypeError, ValueError):
+            return jsonify({"message": "Select a valid department."}), 400
+        if Department.query.filter_by(id=department_id).first() is None:
+            return jsonify({"message": "Select a valid department."}), 400
 
     if User.query.filter_by(email=payload["email"].lower()).first():
         return jsonify({"message": "Email already in use."}), 409
@@ -250,7 +264,7 @@ def create_employee():
         role=payload["role"],
         company_name=company_name or "Acknowledger First Pvt Ltd",
         designation=payload.get("designation"),
-        department_id=payload.get("department_id"),
+        department_id=department_id,
         manager_id=manager_id,
         date_of_joining=datetime.strptime(payload["date_of_joining"], "%Y-%m-%d").date()
         if payload.get("date_of_joining")

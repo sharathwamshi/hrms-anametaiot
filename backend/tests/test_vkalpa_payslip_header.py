@@ -12,6 +12,62 @@ from app.utils.payslip_templates import default_company_template
 from config import Config
 
 
+def test_all_company_layouts_use_shared_font_and_ana_meta_net_pay_layout():
+    for company_name in ("Ana Meta IoT", "Acknowledger First Pvt Ltd", "Vkalpa Innovations"):
+        pdf = io.BytesIO()
+        generate_reference_payslip_pdf(
+            pdf,
+            template=default_company_template(company_name),
+            employee_info={"full_name": "Test Employee", "employee_code": "TEST-01"},
+            month=11,
+            year=2026,
+            earnings=[
+                {"name": name, "amount": amount, "ytd": amount, "mtd": amount}
+                for name, amount in (
+                    ("Basic Salary", 20833.33),
+                    ("HRA", 8333.33),
+                    ("Special Allowance", 8333.33),
+                    ("Other Allowance", 4166.67),
+                    ("Transport", 0),
+                )
+            ],
+            deductions=[
+                {"name": name, "amount": amount, "ytd": amount, "mtd": amount}
+                for name, amount in (
+                    ("Employee PF", 2500),
+                    ("Insurance", 0),
+                    ("Professional Tax", 200),
+                    ("TDS", 0),
+                    ("Employer PF", 0),
+                    ("Absent", 0),
+                )
+            ],
+            days_present=20,
+            days_on_leave=0,
+            lop_days=2,
+            total_working_days=22,
+            total_paid_days=20,
+            gross_earnings=41666.66,
+            total_deductions=5200,
+            net_pay=36466.66,
+        )
+
+        with pdfplumber.open(pdf) as document:
+            page = document.pages[0]
+            assert page.chars
+            assert all("BitstreamVeraSans" in char["fontname"] for char in page.chars)
+            text = " ".join((page.extract_text() or "").split())
+            assert "Thirty Six Thousand Four Hundred Sixty Seven Rupees and Sixty Six Paise Only" in text
+            if company_name == "Ana Meta IoT":
+                words = page.extract_words()
+                note = next(word for word in words if word["text"] == "Note*")
+                disclaimer = next(word for word in words if word["text"] == "This")
+                amount_label = next(word for word in words if word["text"] == "Amount")
+                assert note["top"] > amount_label["top"]
+                assert abs(note["top"] - disclaimer["top"]) < 2
+                assert disclaimer["x0"] > note["x1"]
+
+
 def test_vkalpa_header_uses_supplied_artwork_with_dynamic_pay_period():
     pdf = io.BytesIO()
     generate_reference_payslip_pdf(
@@ -118,6 +174,7 @@ def test_existing_generated_vkalpa_pdf_is_refreshed(tmp_path):
             assert response.status_code == 200
             assert response.data.startswith(b"%PDF")
             assert refreshed.pdf_path != old_pdf_key
+            assert refreshed.template_snapshot.get("_reference_pdf_render_version")
             assert refreshed.template_snapshot.get("_pdf_renderer_version")
             with pdfplumber.open(io.BytesIO(response.data)) as document:
                 page = document.pages[0]
