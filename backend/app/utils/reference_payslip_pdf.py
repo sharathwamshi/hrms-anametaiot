@@ -2,9 +2,12 @@ import os
 import calendar
 from pathlib import Path
 
+import reportlab
 from reportlab.lib.pagesizes import A4
 from reportlab.lib.utils import ImageReader
+from reportlab.pdfbase import pdfmetrics
 from reportlab.pdfbase.pdfmetrics import stringWidth
+from reportlab.pdfbase.ttfonts import TTFont
 from reportlab.pdfgen import canvas
 from reportlab.lib import colors
 
@@ -12,6 +15,26 @@ from app.utils.number_to_words import number_to_words_inr
 
 
 PAGE_WIDTH, PAGE_HEIGHT = A4
+FONT_REGULAR = "PayslipSans"
+FONT_BOLD = "PayslipSans-Bold"
+FONT_ITALIC = "PayslipSans-Italic"
+FONT_BOLD_ITALIC = "PayslipSans-BoldItalic"
+_FONT_DIR = Path(reportlab.__file__).resolve().parent / "fonts"
+for _font_name, _font_file in (
+    (FONT_REGULAR, "Vera.ttf"),
+    (FONT_BOLD, "VeraBd.ttf"),
+    (FONT_ITALIC, "VeraIt.ttf"),
+    (FONT_BOLD_ITALIC, "VeraBI.ttf"),
+):
+    if _font_name not in pdfmetrics.getRegisteredFontNames():
+        pdfmetrics.registerFont(TTFont(_font_name, str(_FONT_DIR / _font_file)))
+pdfmetrics.registerFontFamily(
+    FONT_REGULAR,
+    normal=FONT_REGULAR,
+    bold=FONT_BOLD,
+    italic=FONT_ITALIC,
+    boldItalic=FONT_BOLD_ITALIC,
+)
 MONTHS = (
     "", "January", "February", "March", "April", "May", "June",
     "July", "August", "September", "October", "November", "December",
@@ -55,12 +78,12 @@ def _draw_rupee(c, x, y, size, color):
 
 def _draw_amount(c, right_x, y, value, *, size=8, color=colors.black):
     text = _inr(value)
-    text_width = stringWidth(text, "Helvetica", size)
+    text_width = stringWidth(text, FONT_REGULAR, size)
     symbol_width = size * 0.82
     symbol_x = right_x - text_width - symbol_width - 3
     _draw_rupee(c, symbol_x, y, size * 0.8, color)
     c.setFillColor(color)
-    c.setFont("Helvetica", size)
+    c.setFont(FONT_REGULAR, size)
     c.drawString(symbol_x + symbol_width + 2, y, text)
 
 
@@ -79,7 +102,7 @@ def _wrap(text, max_width, font, size):
     return lines
 
 
-def _draw_wrapped(c, text, x, y, width, font="Helvetica", size=8, leading=10, max_lines=3):
+def _draw_wrapped(c, text, x, y, width, font=FONT_REGULAR, size=8, leading=10, max_lines=3):
     c.setFont(font, size)
     lines = _wrap(text, width, font, size)[:max_lines]
     for line in lines:
@@ -127,9 +150,9 @@ def _component_table(
         c.setStrokeColor(colors.HexColor("#CADBED"))
         c.roundRect(x, bottom, width, top - bottom, 7, fill=1, stroke=1)
         c.setFillColor(primary if title == "EARNINGS" else colors.HexColor("#A52B2B"))
-        c.setFont("Helvetica-Bold", 10)
+        c.setFont(FONT_BOLD, 10)
         c.drawString(x + 10, top - 17, title)
-        c.setFont("Helvetica-Bold", 7)
+        c.setFont(FONT_BOLD, 7)
         c.drawRightString(x + label_width + value_width - 5, top - 17, "Current")
         c.drawRightString(x + label_width + value_width * 2 - 5, top - 17, "YTD")
         c.drawRightString(x + width - 8, top - 17, "MTD")
@@ -137,9 +160,9 @@ def _component_table(
         c.setFillColor(primary if title == "EARNINGS" else accent)
         c.rect(x, top - header_height, width, header_height, fill=1, stroke=0)
         c.setFillColor(colors.white)
-        c.setFont("Helvetica-Bold", 10)
+        c.setFont(FONT_BOLD, 10)
         c.drawString(x + 9, top - 17, title)
-        c.setFont("Helvetica-Bold", 7)
+        c.setFont(FONT_BOLD, 7)
         c.drawRightString(x + label_width + value_width - 5, top - 17, "Current")
         c.drawRightString(x + label_width + value_width * 2 - 5, top - 17, "YTD")
         c.drawRightString(x + width - 8, top - 17, "MTD")
@@ -169,7 +192,7 @@ def _component_table(
 
         text_y = row_bottom + (row_height - 8) / 2 + 1
         c.setFillColor(colors.HexColor("#1F2937"))
-        label_font = "Helvetica-Bold" if variant != "vkalpa" else "Helvetica"
+        label_font = FONT_BOLD if variant != "vkalpa" else FONT_REGULAR
         _draw_wrapped(
             c,
             item.get("name"),
@@ -181,7 +204,7 @@ def _component_table(
             leading=7,
             max_lines=3,
         )
-        c.setFont("Helvetica", 7)
+        c.setFont(FONT_REGULAR, 7)
         is_employer_pf = (
             title == "DEDUCTIONS"
             and str(item.get("name") or "").strip().casefold() in {"employer pf", "employer provident fund"}
@@ -189,14 +212,14 @@ def _component_table(
         employer_pf_rate = (salary_component_percentages or {}).get("employer pf")
         if is_employer_pf and employer_pf_rate and employer_pf_rate.get("percentage") is not None:
             rate = float(employer_pf_rate["percentage"])
-            c.setFont("Helvetica", 5.5)
+            c.setFont(FONT_REGULAR, 5.5)
             c.drawRightString(x + label_width + value_width - 5, text_y, f"{rate:g}% of Basic")
         else:
             _draw_amount(c, x + label_width + value_width - 5, text_y, item.get("amount"), size=6.5)
             _draw_amount(c, x + label_width + value_width * 2 - 5, text_y, item.get("ytd"), size=6.5)
             _draw_amount(c, x + width - 8, text_y, item.get("mtd"), size=6.5)
         if is_employer_pf and employer_pf_rate and employer_pf_rate.get("percentage") is not None:
-            c.setFont("Helvetica", 5.5)
+            c.setFont(FONT_REGULAR, 5.5)
             c.drawRightString(x + label_width + value_width * 2 - 5, text_y, "--")
             c.drawRightString(x + width - 8, text_y, "--")
         y = row_bottom
@@ -210,7 +233,7 @@ def _component_table(
     c.setFillColor(primary if title == "EARNINGS" else (
         colors.HexColor("#A52B2B") if variant == "vkalpa" else accent
     ))
-    c.setFont("Helvetica-Bold", 8.5)
+    c.setFont(FONT_BOLD, 8.5)
     c.drawString(x + 8, bottom + 8, "TOTAL EARNINGS" if title == "EARNINGS" else "TOTAL DEDUCTIONS")
     _draw_amount(c, x + width - 8, bottom + 8, total, size=8.5, color=primary if title == "EARNINGS" else accent)
     return bottom
@@ -272,7 +295,7 @@ def _draw_details(c, employee, working, paid, days_on_leave, lop, primary, varia
     c.setLineWidth(1)
     c.line(PAGE_WIDTH / 2, bottom + 10, PAGE_WIDTH / 2, top - 10)
 
-    c.setFont("Helvetica", 8.3)
+    c.setFont(FONT_REGULAR, 8.3)
     for index in range(rows):
         y = top - 14 - index * row_height
         for column, items in enumerate((left, right)):
@@ -281,10 +304,10 @@ def _draw_details(c, employee, working, paid, days_on_leave, lop, primary, varia
             label, value = items[index]
             start_x = x + 24 if column == 0 else PAGE_WIDTH / 2 + 22
             c.setFillColor(primary)
-            c.setFont("Helvetica-Bold", 8.1)
+            c.setFont(FONT_BOLD, 8.1)
             c.drawString(start_x, y, str(label)[:24])
             c.setFillColor(colors.HexColor("#334155"))
-            c.setFont("Helvetica", 8.2)
+            c.setFont(FONT_REGULAR, 8.2)
             c.drawString(start_x + 112, y, ":")
             _draw_wrapped(c, value, start_x + 126, y, 122, size=8.1, leading=9, max_lines=1)
     return bottom
@@ -313,9 +336,9 @@ def _draw_ana_header(c, template, month, year):
     p.close()
     c.drawPath(p, fill=1, stroke=0)
     c.setFillColor(colors.white)
-    c.setFont("Helvetica-Bold", 26)
+    c.setFont(FONT_BOLD, 26)
     c.drawString(377, PAGE_HEIGHT - 55, "PAYSLIP")
-    c.setFont("Helvetica-Bold", 12)
+    c.setFont(FONT_BOLD, 12)
     c.drawString(377, PAGE_HEIGHT - 87, "For the Month of")
     c.setFillColor(accent)
     c.drawString(377, PAGE_HEIGHT - 111, f"{MONTHS[month]} {year}")
@@ -330,7 +353,7 @@ def _draw_acknowledger_header(c, template, month, year):
     c.setLineWidth(1)
     c.line(332, PAGE_HEIGHT - 18, 332, PAGE_HEIGHT - 132)
     c.setFillColor(colors.HexColor("#111827"))
-    c.setFont("Helvetica-Bold", 9.5)
+    c.setFont(FONT_BOLD, 9.5)
     c.drawString(350, PAGE_HEIGHT - 35, template.get("company_name") or "Acknowledger First Pvt Ltd")
     _draw_wrapped(c, template.get("address"), 350, PAGE_HEIGHT - 53, PAGE_WIDTH - 370, size=8.5, leading=13, max_lines=7)
     c.setFillColor(primary)
@@ -344,10 +367,10 @@ def _draw_acknowledger_header(c, template, month, year):
     p.close()
     c.drawPath(p, fill=1, stroke=0)
     c.setFillColor(colors.white)
-    c.setFont("Helvetica-Bold", 18)
+    c.setFont(FONT_BOLD, 18)
     c.drawCentredString(PAGE_WIDTH / 2, PAGE_HEIGHT - 166, "PAYSLIP")
     c.setFillColor(primary)
-    c.setFont("Helvetica-Bold", 12)
+    c.setFont(FONT_BOLD, 12)
     c.drawCentredString(PAGE_WIDTH / 2, PAGE_HEIGHT - 218, f"For The Month Of {MONTHS[month]} {year}")
     return primary, accent
 
@@ -368,13 +391,13 @@ def _draw_vkalpa_header(c, template, month, year):
     )
 
     c.setFillColor(primary)
-    c.setFont("Helvetica-Bold", 9.5)
+    c.setFont(FONT_BOLD, 9.5)
     c.drawString(
         181 * scale, PAGE_HEIGHT - 721 * scale,
         f"FOR THE MONTH OF {MONTHS[month].upper()}",
     )
     c.setFillColor(colors.white)
-    c.setFont("Helvetica-Bold", 10)
+    c.setFont(FONT_BOLD, 10)
     last_day = calendar.monthrange(year, month)[1]
     c.drawString(
         1205 * scale, PAGE_HEIGHT - 705 * scale,
@@ -418,7 +441,7 @@ def generate_reference_payslip_pdf(
     )
     tables_top = min(tables_top, details_bottom - 15)
     c.setFillColor(primary)
-    c.setFont("Helvetica-Bold", 8)
+    c.setFont(FONT_BOLD, 8)
     c.drawString(20, tables_top + 6, "SALARY STRUCTURE")
     gap = 18
     table_width = (PAGE_WIDTH - 40 - gap) / 2
@@ -435,27 +458,38 @@ def generate_reference_payslip_pdf(
     words = number_to_words_inr(net_pay)
 
     if variant == "ana_meta_iot":
-        net_y = table_bottom - 82
+        net_y = table_bottom - 86
+        net_x = 28
+        net_width = PAGE_WIDTH - 56
         c.setFillColor(primary)
-        c.roundRect(30, net_y, 246, 78, 13, fill=1, stroke=0)
+        c.roundRect(net_x, net_y, net_width, 78, 13, fill=1, stroke=0)
         c.setFillColor(accent)
         c.circle(63, net_y + 39, 23, fill=1, stroke=0)
         c.setFillColor(colors.white)
-        c.setFont("Helvetica-Bold", 18)
+        c.setFont(FONT_BOLD, 18)
         _draw_rupee(c, 56, net_y + 30, 13, colors.white)
-        c.setFont("Helvetica", 9)
-        c.drawString(103, net_y + 56, "Net Pay (A-B)")
-        c.setFont("Helvetica-Bold", 20)
-        _draw_amount(c, 260, net_y + 31, net_pay, size=18, color=colors.white)
-        c.setFont("Helvetica", 8)
-        c.drawString(44, net_y + 22, "Amount in Words:")
-        _draw_wrapped(c, words, 108, net_y + 22, 151, size=6.5, leading=7.5, max_lines=3)
+        c.setFont(FONT_BOLD, 9.5)
+        c.drawString(100, net_y + 55, "Net Pay (A-B)")
+        c.setFont(FONT_BOLD, 20)
+        _draw_amount(c, PAGE_WIDTH - 44, net_y + 43, net_pay, size=18, color=colors.white)
+        c.setFont(FONT_BOLD, 7.5)
+        c.drawString(100, net_y + 23, "Amount in Words:")
+        _draw_wrapped(c, words, 184, net_y + 23, PAGE_WIDTH - 230, size=7.5, leading=9, max_lines=2)
         c.setFillColor(accent)
-        c.setFont("Helvetica-Bold", 11)
-        c.drawString(320, net_y + 54, "Note*")
+        c.setFont(FONT_BOLD, 9)
+        c.drawString(net_x, net_y - 15, "Note*")
         c.setFillColor(colors.black)
-        _draw_wrapped(c, "This is a system generated payslip and does not require any seal or signature.", 320, net_y + 34, 245, font="Helvetica-Bold", size=8.8, leading=13, max_lines=3)
-        c.setFont("Helvetica-Bold", 8.5)
+        _draw_wrapped(
+            c,
+            "This is a system generated payslip and does not require any seal or signature.",
+            net_x + 38,
+            net_y - 15,
+            net_width - 38,
+            size=8.3,
+            leading=10,
+            max_lines=2,
+        )
+        c.setFont(FONT_BOLD, 8.5)
         c.drawCentredString(PAGE_WIDTH / 2, 24, template.get("address") or "")
     elif variant == "acknowledger":
         net_y = table_bottom - 71
@@ -464,45 +498,45 @@ def generate_reference_payslip_pdf(
         c.setFillColor(accent)
         c.circle(57, net_y + 31, 23, fill=1, stroke=0)
         c.setFillColor(colors.white)
-        c.setFont("Helvetica-Bold", 18)
+        c.setFont(FONT_BOLD, 18)
         _draw_rupee(c, 50, net_y + 23, 13, colors.white)
         c.setFillColor(colors.white)
-        c.setFont("Helvetica-Bold", 12)
+        c.setFont(FONT_BOLD, 12)
         c.drawString(95, net_y + 39, "NET PAY")
         c.drawString(95, net_y + 22, "(A-B)")
         c.setFillColor(colors.HexColor("#61F065"))
-        c.setFont("Helvetica-Bold", 22)
+        c.setFont(FONT_BOLD, 22)
         _draw_amount(c, PAGE_WIDTH / 2 + 55, net_y + 34, net_pay, size=18, color=colors.HexColor("#61F065"))
         c.setStrokeColor(colors.white)
         c.line(PAGE_WIDTH / 2 + 66, net_y + 10, PAGE_WIDTH / 2 + 66, net_y + 52)
         c.setFillColor(colors.white)
-        c.setFont("Helvetica-Bold", 8)
+        c.setFont(FONT_BOLD, 8)
         c.drawString(PAGE_WIDTH / 2 + 78, net_y + 41, "AMOUNT IN WORDS")
         _draw_wrapped(c, words, PAGE_WIDTH / 2 + 78, net_y + 26, PAGE_WIDTH / 2 - 100, size=7.3, leading=9, max_lines=2)
         c.setFillColor(accent)
-        c.setFont("Helvetica-Bold", 9)
+        c.setFont(FONT_BOLD, 9)
         c.drawCentredString(PAGE_WIDTH / 2, net_y - 24, "This is a system generated payslip & does not require any seal or signature.")
     else:
         net_y = table_bottom - 77
         c.setFillColor(primary)
         c.roundRect(20, net_y, PAGE_WIDTH - 40, 68, 10, fill=1, stroke=0)
         c.setFillColor(colors.white)
-        c.setFont("Helvetica-Bold", 15)
+        c.setFont(FONT_BOLD, 15)
         c.drawString(82, net_y + 42, "NET PAY")
-        c.setFont("Helvetica", 9)
+        c.setFont(FONT_REGULAR, 9)
         c.drawString(82, net_y + 26, "(Total Earnings - Total Deductions)")
         c.setStrokeColor(colors.white)
         c.line(PAGE_WIDTH / 2 + 8, net_y + 10, PAGE_WIDTH / 2 + 8, net_y + 58)
         c.setFillColor(colors.HexColor("#83E385"))
-        c.setFont("Helvetica-Bold", 20)
+        c.setFont(FONT_BOLD, 20)
         _draw_amount(c, PAGE_WIDTH - 40, net_y + 38, net_pay, size=20, color=colors.HexColor("#83E385"))
         c.setFillColor(colors.white)
-        c.setFont("Helvetica", 7.5)
+        c.setFont(FONT_REGULAR, 7.5)
         _draw_wrapped(c, f"({words})", PAGE_WIDTH / 2 + 27, net_y + 22, PAGE_WIDTH / 2 - 60, size=7.5, leading=9, max_lines=2)
         c.setFillColor(colors.HexColor("#EEF4FA"))
         c.roundRect(20, net_y - 50, 365, 39, 8, fill=1, stroke=0)
         c.setFillColor(primary)
-        c.setFont("Helvetica-Bold", 9)
+        c.setFont(FONT_BOLD, 9)
         c.drawString(36, net_y - 26, "Note")
         _draw_wrapped(c, "This is a system generated payslip and does not require a signature.", 36, net_y - 40, 335, size=7.5, leading=9, max_lines=1)
 

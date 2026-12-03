@@ -167,7 +167,6 @@ class EmployeeCtcTests(unittest.TestCase):
                     SalaryStructure.query.filter_by(user_id=employee_id).one().annual_ctc,
                     Decimal(f"{600000 * index}.00"),
                 )
-
                 self.assertEqual(
                     self.client.get(
                         f"/api/employees/{employee_id}/compensation",
@@ -183,6 +182,25 @@ class EmployeeCtcTests(unittest.TestCase):
                     ).status_code,
                     403,
                 )
+
+    def test_manager_can_create_employee_with_unassigned_department(self):
+        response = self.create_employee(
+            "manager",
+            employee_code="MCTC-NODEPT",
+            email="manager-created-nodept@test.com",
+            department_id="",
+        )
+
+        self.assertEqual(response.status_code, 201)
+        self.assertIsNone(response.get_json()["department_id"])
+
+        invalid_department = self.create_employee(
+            "manager",
+            employee_code="MCTC-BADDEPT",
+            email="manager-created-baddept@test.com",
+            department_id="not-a-department",
+        )
+        self.assertEqual(invalid_department.status_code, 400)
 
     def test_manager_can_edit_direct_report_shift_and_buffer(self):
         response = self.client.put(

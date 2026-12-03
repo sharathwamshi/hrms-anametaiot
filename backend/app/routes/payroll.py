@@ -48,6 +48,7 @@ SALARY_STRUCTURE_ACTIVITY_ACTIONS = {
 PUBLISHED_STATUSES = {"published", "updated", "paid"}
 VKALPA_PDF_RENDER_VERSION = "header-v2"
 EMPLOYER_PF_PDF_DISPLAY_VERSION = "percentage-v1"
+REFERENCE_PDF_RENDER_VERSION = "net-pay-and-font-v1"
 EMPLOYEE_INFO_FIELDS = (
     "designation", "department", "date_of_joining", "pan", "pf_number",
     "uan_number", "bank_name", "bank_account_name", "bank_account_number",
@@ -560,7 +561,8 @@ def _generated_pdf_needs_refresh(payslip):
         return False
     template = payslip.template_snapshot or _company_template(payslip.company_name)
     return (
-        template.get("_employer_pf_display_version") != EMPLOYER_PF_PDF_DISPLAY_VERSION
+        template.get("_reference_pdf_render_version") != REFERENCE_PDF_RENDER_VERSION
+        or template.get("_employer_pf_display_version") != EMPLOYER_PF_PDF_DISPLAY_VERSION
         or (
             template.get("layout_key") == "vkalpa_innovations"
             and template.get("_pdf_renderer_version") != VKALPA_PDF_RENDER_VERSION
@@ -573,6 +575,7 @@ def _generate_record_pdf(payslip):
     key = f"{payslip.year}/{payslip.month:02d}/{payslip.id}_{uuid.uuid4().hex}.pdf"
     path = os.path.join(folder, *key.split("/"))
     template = copy.deepcopy(payslip.template_snapshot or _company_template(payslip.company_name))
+    template["_reference_pdf_render_version"] = REFERENCE_PDF_RENDER_VERSION
     template["_employer_pf_display_version"] = EMPLOYER_PF_PDF_DISPLAY_VERSION
     payslip.template_snapshot = template
     if template.get("layout_key") == "vkalpa_innovations":
