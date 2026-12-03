@@ -85,7 +85,7 @@ export default function App() {
       <Route
         path="/employees"
         element={
-          <ProtectedRoute allow={[ROLES.HR_OPERATIONS, ROLES.MANAGER, ROLES.OPERATIONS, ROLES.SUPER_ADMIN]}>
+          <ProtectedRoute allow={[ROLES.HR_OPERATIONS, ROLES.MANAGER, ROLES.FINANCE_ACCOUNTS, ROLES.OPERATIONS, ROLES.SUPER_ADMIN]}>
             <Employees />
           </ProtectedRoute>
         }
