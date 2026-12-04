@@ -4,7 +4,24 @@ import client from "../api/client";
 import { useAuth } from "../context/AuthContext";
 import Loader from "./Loader";
 import { getBrowserLocation, mapsUrl } from "../utils/geo";
+import { parseUtc } from "../utils/datetime";
 import { fmtTime, fmtHours, arrivalLabel, placeLabel, formatCompanyTime, setCompanyTimezone } from "../utils/attendanceTime";
+
+const formatElapsedHours = (session, now) => {
+  if (!session?.clock_in) return "00:00:00 Hrs";
+
+  const clockIn = parseUtc(session.clock_in);
+  const clockOut = session.clock_out ? parseUtc(session.clock_out) : now;
+  if (!clockIn || !clockOut || Number.isNaN(clockIn.getTime()) || Number.isNaN(clockOut.getTime())) {
+    return "—:—:— Hrs";
+  }
+
+  const elapsedSeconds = Math.max(0, Math.floor((clockOut.getTime() - clockIn.getTime()) / 1000));
+  const hours = String(Math.floor(elapsedSeconds / 3600)).padStart(2, "0");
+  const minutes = String(Math.floor((elapsedSeconds % 3600) / 60)).padStart(2, "0");
+  const seconds = String(elapsedSeconds % 60).padStart(2, "0");
+  return `${hours}:${minutes}:${seconds} Hrs`;
+};
 
 /**
  * Web clock-in/out — the same flow as the mobile app, minus the camera:
@@ -190,6 +207,11 @@ export default function ClockWidget({
   // Clocked out earlier today (e.g. by mistake) -> they may check in again, with a reason.
   const canCheckInAgain = !!record?.clock_in && !clockedIn;
   const lastSession = sessions[sessions.length - 1];
+  const timerSession = clockedIn
+    ? sessions.find((session) => !session.clock_out) || (record?.clock_in ? { clock_in: record.clock_in } : null)
+    : lastSession || (!sessions.length && record?.clock_in
+      ? { clock_in: record.clock_in, clock_out: record.clock_out }
+      : null);
   const selectedWorkLocation = workLocations.find((location) => String(location.id) === selectedWorkLocationId);
   const isWfhLocation = !!selectedWorkLocation?.is_wfh;
   const wfhReasonRequired = isWfhLocation && wfhReasonSettings.enabled;
@@ -421,7 +443,7 @@ export default function ClockWidget({
                 </div>
               )}
               <div className={isFloating ? "time quick-attendance-time" : "time"}>
-                {formatCompanyTime(now, true)}
+                {isFloating ? formatElapsedHours(timerSession, now) : formatCompanyTime(now, true)}
               </div>
               {attendanceLoadError && isFloating && (
                 <div className="quick-attendance-error" role="alert">

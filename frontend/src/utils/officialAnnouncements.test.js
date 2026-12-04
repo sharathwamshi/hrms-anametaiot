@@ -6,7 +6,11 @@ import {
   emptyAudiences,
   filterRecipients,
   millisecondsUntilNextIstMidnight,
+  MAX_ANNOUNCEMENT_IMAGE_BYTES,
+  MAX_ANNOUNCEMENT_UPLOAD_BYTES,
   isoToIstInput,
+  safeAnnouncementLinkUrl,
+  validateAnnouncementImageFile,
   selectDashboardAnnouncements,
   sortAnnouncementsByPublication,
   istInputToIso,
@@ -44,6 +48,23 @@ test("recipient selections persist independently of search and clear as a set", 
 test("Asia/Kolkata date-time conversion is independent of browser timezone", () => {
   assert.equal(istInputToIso("2026-11-25T09:30"), "2026-11-25T04:00:00.000Z");
   assert.equal(isoToIstInput("2026-11-25T04:00:00.000Z"), "2026-11-25T09:30");
+});
+
+test("announcement links allow only absolute HTTP and HTTPS URLs", () => {
+  assert.equal(safeAnnouncementLinkUrl("https://company.com/portal"), "https://company.com/portal");
+  assert.equal(safeAnnouncementLinkUrl("http://company.com/portal"), "http://company.com/portal");
+  assert.equal(safeAnnouncementLinkUrl("javascript:alert(1)"), null);
+  assert.equal(safeAnnouncementLinkUrl("//company.com/portal"), null);
+});
+
+test("announcement images allow PNG/JPG/JPEG up to 5 MB", () => {
+  assert.equal(validateAnnouncementImageFile({ name: "photo.png", type: "image/png", size: 12 }), null);
+  assert.equal(validateAnnouncementImageFile({ name: "photo.jpg", type: "image/jpeg", size: MAX_ANNOUNCEMENT_IMAGE_BYTES }), null);
+  assert.equal(validateAnnouncementImageFile({ name: "photo.jpeg", type: "image/jpeg", size: 12 }), null);
+  assert.equal(MAX_ANNOUNCEMENT_UPLOAD_BYTES, 8 * 1024 * 1024);
+  assert.match(validateAnnouncementImageFile({ name: "photo.gif", type: "image/gif", size: 12 }), /PNG, JPG, or JPEG/);
+  assert.match(validateAnnouncementImageFile({ name: "photo.png", type: "image/jpeg", size: 12 }), /PNG, JPG, or JPEG/);
+  assert.match(validateAnnouncementImageFile({ name: "photo.jpg", type: "image/jpeg", size: MAX_ANNOUNCEMENT_IMAGE_BYTES + 1 }), /5 MB/);
 });
 
 test("birthday refresh delay targets midnight in Asia/Kolkata", () => {
