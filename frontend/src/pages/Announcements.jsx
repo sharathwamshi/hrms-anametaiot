@@ -1,8 +1,11 @@
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useSearchParams } from "react-router-dom";
 import client from "../api/client";
 import AppLayout from "../components/AppLayout";
 import Loader from "../components/Loader";
+import AnnouncementLinks from "../components/AnnouncementLinks";
+import AnnouncementImageViewer from "../components/AnnouncementImageViewer";
+import AnnouncementImageThumbnail from "../components/AnnouncementImageThumbnail";
 import PollsPanel from "../components/PollsPanel";
 import { useAuth } from "../context/AuthContext";
 import { ROLES } from "../config/roles";
@@ -10,9 +13,13 @@ import {
   audienceCount,
   emptyAudiences,
   filterRecipients,
+  MAX_ANNOUNCEMENT_TOTAL_IMAGE_BYTES,
+  MAX_ANNOUNCEMENT_UPLOAD_BYTES,
   isoToIstInput,
   istInputToIso,
   istInputValue,
+  validateAnnouncementImageFile,
+  safeAnnouncementLinkUrl,
   sortAnnouncementsByPublication,
   toggleAudience,
 } from "../utils/officialAnnouncements.js";
@@ -34,6 +41,7 @@ function freshForm() {
   return {
     title: "",
     message: "",
+    links: [],
     category: "general",
     priority: "normal",
     audiences: emptyAudiences(),
@@ -104,6 +112,12 @@ export default function Announcements() {
   const [showForm, setShowForm] = useState(false);
   const [editingId, setEditingId] = useState(null);
   const [saving, setSaving] = useState(false);
+  const [existingImages, setExistingImages] = useState([]);
+  const [removedImageIds, setRemovedImageIds] = useState([]);
+  const [newImageFiles, setNewImageFiles] = useState([]);
+  const [imageUploadError, setImageUploadError] = useState("");
+  const imageInput = useRef(null);
+  const imageKey = useRef(0);
   const [search, setSearch] = useState("");
   const [form, setForm] = useState(freshForm);
 
@@ -165,6 +179,10 @@ export default function Announcements() {
   const openCreate = () => {
     setEditingId(null);
     setForm(freshForm());
+    setExistingImages([]);
+    setRemovedImageIds([]);
+    setNewImageFiles([]);
+    setImageUploadError("");
     setSearch("");
     setFormError("");
     setShowForm(true);
@@ -175,6 +193,9 @@ export default function Announcements() {
     setForm({
       title: announcement.title,
       message: announcement.message,
+      links: Array.isArray(announcement.links)
+        ? announcement.links.map(({ text, url }) => ({ text, url }))
+        : [],
       category: announcement.category || "general",
       priority: announcement.priority || "normal",
       audiences: {
@@ -188,6 +209,10 @@ export default function Announcements() {
       durationValue: "1",
       customExpiry: isoToIstInput(announcement.expires_at),
     });
+    setExistingImages(Array.isArray(announcement.images) ? announcement.images : []);
+    setRemovedImageIds([]);
+    setNewImageFiles([]);
+    setImageUploadError("");
     setSearch("");
     setFormError("");
     setShowForm(true);
@@ -204,6 +229,62 @@ export default function Announcements() {
     setForm((current) => ({ ...current, audiences: emptyAudiences() }));
   };
 
+  const addLink = () => {
+    setForm((current) => ({
+      ...current,
+      links: [...current.links, { text: "", url: "" }],
+    }));
+  };
+
+  const updateLink = (index, field, value) => {
+    setForm((current) => ({
+      ...current,
+      links: current.links.map((link, linkIndex) => (
+        linkIndex === index ? { ...link, [field]: value } : link
+      )),
+    }));
+  };
+
+  const removeLink = (index) => {
+    setForm((current) => ({
+      ...current,
+      links: current.links.filter((_, linkIndex) => linkIndex !== index),
+    }));
+  };
+
+  const selectImages = (event) => {
+    const selectedFiles = Array.from(event.target.files || []);
+    event.target.value = "";
+    if (!selectedFiles.length) return;
+
+    const invalidFile = selectedFiles.find((file) => validateAnnouncementImageFile(file));
+    if (invalidFile) {
+      setImageUploadError(`${invalidFile.name}: ${validateAnnouncementImageFile(invalidFile)}`);
+      return;
+    }
+
+    const pendingBytes = newImageFiles.reduce((sum, item) => sum + item.file.size, 0);
+    const selectedBytes = selectedFiles.reduce((sum, file) => sum + file.size, 0);
+    if (pendingBytes + selectedBytes > MAX_ANNOUNCEMENT_UPLOAD_BYTES) {
+      setImageUploadError("New images must total 8 MB or less per save.");
+      return;
+    }
+
+    const retainedBytes = existingImages.reduce((sum, image) => (
+      sum + (removedImageIds.includes(image.id) ? 0 : Number(image.size) || 0)
+    ), 0);
+    if (retainedBytes + pendingBytes + selectedBytes > MAX_ANNOUNCEMENT_TOTAL_IMAGE_BYTES) {
+      setImageUploadError("An announcement can contain up to 50 MB of images.");
+      return;
+    }
+
+    setNewImageFiles((current) => [
+      ...current,
+      ...selectedFiles.map((file) => ({ key: imageKey.current++, file })),
+    ]);
+    setImageUploadError("");
+  };
+
   const submit = async (event) => {
     event.preventDefault();
     setFormError("");
@@ -211,11 +292,24 @@ export default function Announcements() {
       setFormError("Select at least one recipient.");
       return;
     }
+    const links = form.links.map(({ text, url }) => ({
+      text: text.trim(),
+      url: url.trim(),
+    }));
+    if (links.some((link) => !link.text || !link.url || !safeAnnouncementLinkUrl(link.url))) {
+      setFormError("Complete each link's text and enter a valid HTTP or HTTPS URL, or remove the link.");
+      return;
+    }
+    if (!form.message.trim() && !links.length) {
+      setFormError("Add a message or at least one link.");
+      return;
+    }
     let payload;
     try {
       payload = {
         title: form.title,
         message: form.message,
+        links,
         category: form.category,
         priority: form.priority,
         audiences: form.audiences,
@@ -235,13 +329,23 @@ export default function Announcements() {
 
     setSaving(true);
     try {
+      let requestBody = payload;
+      if (newImageFiles.length || removedImageIds.length) {
+        requestBody = new FormData();
+        requestBody.append("payload", JSON.stringify(payload));
+        newImageFiles.forEach(({ file }) => requestBody.append("images", file));
+        removedImageIds.forEach((id) => requestBody.append("remove_image_ids", id));
+      }
       if (editingId) {
-        await client.put(`/announcements/${editingId}`, payload);
+        await client.put(`/announcements/${editingId}`, requestBody);
       } else {
-        await client.post("/announcements", payload);
+        await client.post("/announcements", requestBody);
       }
       setShowForm(false);
       setEditingId(null);
+      setExistingImages([]);
+      setRemovedImageIds([]);
+      setNewImageFiles([]);
       await loadAnnouncements();
     } catch (requestError) {
       setFormError(requestError?.response?.data?.message || "Could not save this announcement.");
@@ -359,7 +463,14 @@ export default function Announcements() {
                           </div>
                         ) : (
                           <>
-                            <p className="announcement-history-message">{announcement.message}</p>
+                            <div className="announcement-published-time">
+                              Published: {displayTime(announcement.publish_at)}
+                            </div>
+                            {announcement.message?.trim() && (
+                              <p className="announcement-history-message">{announcement.message}</p>
+                            )}
+                            <AnnouncementImageViewer images={announcement.images} imageUrl={announcement.image_url} />
+                            <AnnouncementLinks links={announcement.links} />
                             <div className="announcement-history-meta">
                               <span>From: {announcement.author_name}
                                 {announcement.author_designation
@@ -368,8 +479,6 @@ export default function Announcements() {
                                     ? ` — ${announcement.author_role_label}`
                                     : ""}
                               </span>
-                              <span>{CATEGORIES.find(([value]) => value === announcement.category)?.[1] || announcement.category}</span>
-                              <span>Published: {displayTime(announcement.publish_at)}</span>
                               <span>Expires: {displayTime(announcement.expires_at)}</span>
                             </div>
                             {canManage && (
@@ -378,6 +487,9 @@ export default function Announcements() {
                                 <button type="button" className="btn btn-outline btn-sm" onClick={() => deleteAnnouncement(announcement)}>Archive</button>
                               </div>
                             )}
+                            <span className="announcement-category-chip">
+                              {CATEGORIES.find(([value]) => value === announcement.category)?.[1] || announcement.category}
+                            </span>
           </>
         )}
                         {announcement.kind === "birthday" && (
@@ -453,7 +565,98 @@ export default function Announcements() {
               )}
               <div className="form-field">
                 <label htmlFor="announcement-message">Message</label>
-                <textarea id="announcement-message" required rows={4} maxLength={20000} value={form.message} onChange={(event) => setForm({ ...form, message: event.target.value })} />
+                <textarea id="announcement-message" rows={4} maxLength={20000} value={form.message} onChange={(event) => setForm({ ...form, message: event.target.value })} />
+              </div>
+              <div className="announcement-image-upload">
+                <label htmlFor="announcement-image">Upload Images (PNG, JPG, JPEG)</label>
+                <input
+                  ref={imageInput}
+                  id="announcement-image"
+                  type="file"
+                  accept=".png,.jpg,.jpeg,image/png,image/jpeg"
+                  multiple
+                  className="sr-only"
+                  onChange={selectImages}
+                />
+                <button
+                  type="button"
+                  className="btn btn-primary btn-sm"
+                  onClick={() => imageInput.current?.click()}
+                >
+                  + Add More Images
+                </button>
+                <small className="muted">
+                  Up to 5 MB per image; 8 MB of new images per save.
+                </small>
+                {imageUploadError && <p className="announcement-image-error" role="alert">{imageUploadError}</p>}
+                <div className="announcement-image-grid">
+                  {existingImages.map((image) => (
+                    <div className="announcement-image-thumbnail" key={`saved-${image.id}`}>
+                      <AnnouncementImageThumbnail image={image} />
+                      <span title={image.filename}>{image.filename}</span>
+                      <button
+                        type="button"
+                        aria-label={`Remove ${image.filename}`}
+                        onClick={() => {
+                          setExistingImages((current) => current.filter((item) => item.id !== image.id));
+                          setRemovedImageIds((current) => [...current, image.id]);
+                        }}
+                      >
+                        ×
+                      </button>
+                    </div>
+                  ))}
+                  {newImageFiles.map(({ key, file }) => (
+                    <div className="announcement-image-thumbnail" key={`new-${key}`}>
+                      <AnnouncementImageThumbnail image={{ file, filename: file.name }} />
+                      <span title={file.name}>{file.name}</span>
+                      <button
+                        type="button"
+                        aria-label={`Remove ${file.name}`}
+                        onClick={() => setNewImageFiles((current) => current.filter((item) => item.key !== key))}
+                      >
+                        ×
+                      </button>
+                    </div>
+                  ))}
+                </div>
+              </div>
+              <div className="announcement-link-section">
+                <button type="button" className="btn btn-primary btn-sm" onClick={addLink}>
+                  + Add {form.links.length ? "Another " : ""}Link
+                </button>
+                {form.links.map((link, index) => (
+                  <div className="announcement-link-editor" key={index}>
+                    <div className="announcement-link-editor-header">
+                      <strong>Link {index + 1}</strong>
+                      <button type="button" className="btn btn-outline btn-sm" onClick={() => removeLink(index)}>
+                        Remove
+                      </button>
+                    </div>
+                    <div className="form-grid">
+                      <div className="form-field">
+                        <label htmlFor={`announcement-link-text-${index}`}>Link Text</label>
+                        <input
+                          id={`announcement-link-text-${index}`}
+                          maxLength={200}
+                          value={link.text}
+                          onChange={(event) => updateLink(index, "text", event.target.value)}
+                        />
+                      </div>
+                      <div className="form-field">
+                        <label htmlFor={`announcement-link-url-${index}`}>URL</label>
+                        <input
+                          id={`announcement-link-url-${index}`}
+                          type="url"
+                          maxLength={2048}
+                          placeholder="https://company.com"
+                          value={link.url}
+                          onChange={(event) => updateLink(index, "url", event.target.value)}
+                        />
+                      </div>
+                    </div>
+                  </div>
+                ))}
               </div>
 
               <fieldset className="announcement-audience-fieldset">

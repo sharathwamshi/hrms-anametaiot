@@ -37,6 +37,13 @@ class Config:
 
     MAX_CONTENT_LENGTH = 10 * 1024 * 1024  # 10 MB uploads
     UPLOAD_FOLDER = os.path.join(basedir, "app", "static", "uploads")
+    ANNOUNCEMENT_IMAGE_FOLDER = os.environ.get(
+        "ANNOUNCEMENT_IMAGE_FOLDER",
+        os.path.join(basedir, "app", "private_uploads", "announcement_images"),
+    )
+    MAX_ANNOUNCEMENT_IMAGE_BYTES = 5 * 1024 * 1024
+    MAX_ANNOUNCEMENT_UPLOAD_BYTES = 8 * 1024 * 1024
+    MAX_ANNOUNCEMENT_TOTAL_IMAGE_BYTES = 50 * 1024 * 1024
     VENDOR_AGREEMENT_FOLDER = os.environ.get(
         "VENDOR_AGREEMENT_FOLDER",
         os.path.join(basedir, "app", "private_uploads", "vendor_agreements"),
