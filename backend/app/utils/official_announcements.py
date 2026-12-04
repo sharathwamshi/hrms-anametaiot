@@ -1,4 +1,7 @@
 from datetime import datetime, time, timedelta, timezone
+import os
+import re
+from urllib.parse import urlsplit
 from zoneinfo import ZoneInfo
 
 from sqlalchemy import or_
@@ -96,20 +99,59 @@ def normalize_audiences(value):
     }
 
 
+def normalize_announcement_links(value):
+    if not isinstance(value, list):
+        raise ValueError("Announcement links must be a list.")
+
+    links = []
+    for link in value:
+        if not isinstance(link, dict):
+            raise ValueError("Each announcement link must include link text and a URL.")
+        text = link.get("text")
+        url = link.get("url")
+        if not isinstance(text, str) or not text.strip() or len(text.strip()) > 200:
+            raise ValueError("Link text is required and must be 200 characters or fewer.")
+        if not isinstance(url, str) or not url.strip() or len(url.strip()) > 2048:
+            raise ValueError("A valid link URL is required and must be 2,048 characters or fewer.")
+
+        url = url.strip()
+        if any(character.isspace() or ord(character) < 32 for character in url):
+            raise ValueError("Link URLs must not contain whitespace or control characters.")
+        try:
+            parsed_url = urlsplit(url)
+            hostname = parsed_url.hostname
+        except ValueError as error:
+            raise ValueError("Enter a valid HTTP or HTTPS link URL.") from error
+        if (
+            parsed_url.scheme.lower() not in {"http", "https"}
+            or not parsed_url.netloc
+            or not hostname
+            or parsed_url.username is not None
+            or parsed_url.password is not None
+        ):
+            raise ValueError("Link URLs must use HTTP or HTTPS and include a valid host.")
+
+        links.append({"text": text.strip(), "url": url})
+    return links
+
+
 def validate_payload(payload):
     if not isinstance(payload, dict):
         raise ValueError("Announcement data must be an object.")
     title = payload.get("title")
-    message = payload.get("message")
+    message = payload.get("message", "")
+    links = normalize_announcement_links(payload.get("links", []))
     category = payload.get("category", "general")
     priority = payload.get("priority", "normal")
     duration_unit = payload.get("duration_unit", "indefinite")
     if not isinstance(title, str) or not title.strip() or len(title.strip()) > 200:
         raise ValueError("Title is required and must be 200 characters or fewer.")
-    if not isinstance(message, str) or not message.strip():
-        raise ValueError("Message is required.")
+    if not isinstance(message, str):
+        raise ValueError("Message must be text.")
     if len(message) > 20000:
         raise ValueError("Message must be 20,000 characters or fewer.")
+    if not message.strip() and not links:
+        raise ValueError("Add a message or at least one link.")
     if not isinstance(category, str) or category not in VALID_CATEGORIES:
         raise ValueError("Select a valid announcement category.")
     if not isinstance(priority, str) or priority not in VALID_PRIORITIES:
@@ -145,6 +187,7 @@ def validate_payload(payload):
     return {
         "title": title.strip(),
         "message": message.strip(),
+        "links": links,
         "category": category,
         "priority": priority,
         "audiences": normalize_audiences(payload.get("audiences")),
@@ -188,13 +231,75 @@ def announcement_audiences(announcement):
     return {"everyone": True, "user_ids": [], "department_ids": [], "roles": []}
 
 
+def announcement_image_records(announcement):
+    records = []
+    stored_records = announcement.image_files
+    if isinstance(stored_records, list):
+        for item in stored_records:
+            if not isinstance(item, dict):
+                continue
+            image_id = item.get("id")
+            storage_key = item.get("storage_key")
+            if (
+                not isinstance(image_id, str)
+                or not re.fullmatch(r"[a-f0-9]{32}", image_id)
+                or not isinstance(storage_key, str)
+            ):
+                continue
+            extension = os.path.splitext(storage_key or "")[1].lower()
+            if (
+                extension not in {".png", ".jpg", ".jpeg"}
+                or storage_key != f"{image_id}{extension}"
+            ):
+                continue
+            filename = item.get("filename")
+            size = item.get("size")
+            records.append({
+                "id": image_id,
+                "filename": filename if isinstance(filename, str) and filename else storage_key,
+                "storage_key": storage_key,
+                "size": size if isinstance(size, int) and size >= 0 else None,
+            })
+
+    legacy_filename = announcement.image_filename
+    if isinstance(legacy_filename, str) and legacy_filename:
+        image_id = os.path.splitext(legacy_filename)[0]
+        extension = os.path.splitext(legacy_filename)[1].lower()
+        if (
+            re.fullmatch(r"[a-f0-9]{32}", image_id)
+            and extension in {".png", ".jpg", ".jpeg"}
+            and legacy_filename == f"{image_id}{extension}"
+            and all(record["storage_key"] != legacy_filename for record in records)
+        ):
+            records.insert(0, {
+                "id": image_id,
+                "filename": legacy_filename,
+                "storage_key": legacy_filename,
+                "size": None,
+            })
+    return records
+
+
 def serialize_announcement(announcement, status=None):
     author = announcement.author
+    images = [
+        {
+            "id": image["id"],
+            "filename": image["filename"],
+            "size": image["size"],
+            "image_url": f"/announcements/{announcement.id}/images/{image['id']}",
+        }
+        for image in announcement_image_records(announcement)
+    ]
     return {
         "id": announcement.id,
         "kind": "official",
         "title": announcement.title,
         "message": announcement.body,
+        "links": announcement.links or [],
+        "image_url": images[0]["image_url"] if images else None,
+        "images": images,
+        "image_count": len(images),
         "category": announcement.category or "general",
         "priority": announcement.priority or "normal",
         "audiences": announcement_audiences(announcement),

@@ -103,7 +103,10 @@ the three supported companies. The shared `/payroll` page provides the salary-st
 editor and generated-payslip management. Finance & Accounts and Operations can assign
 employees, update authorized CTC values, generate, edit, publish, and download payslips;
 backend routes enforce those permissions independently. Employees and other read-only roles
-can access only the payslips allowed by their role and employee scope. Configure
+can access only the payslips allowed by their role and employee scope.
+Annual CTC can also be added, edited, or cleared from an employee's details by HR Operations,
+Super Admin, Manager (direct reports only), Finance & Accounts, and Operations; these CTC-only
+permissions do not grant Finance or Operations broader employee-edit access. Configure
 `PAYSLIP_FOLDER` to a private, durable directory in production. Optional company address
 placeholders can be configured with `ANA_META_IOT_ADDRESS`, `ACKNOWLEDGER_FIRST_ADDRESS`,
 and `VKALPA_INNOVATIONS_ADDRESS`. Template arrears are limited to one selected employee and

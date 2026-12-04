@@ -30,7 +30,14 @@ export default function EmployeeDetailModal({ employeeId, onClose, onChanged }) 
   const { user } = useAuth();
   const isSuperAdmin = user.role === ROLES.SUPER_ADMIN;
   const isAdmin = user.role === ROLES.HR_OPERATIONS || isSuperAdmin;
-  const canManageCtc = isAdmin;
+  const isManager = user.role === ROLES.MANAGER;
+  const canManageCtc = [
+    ROLES.HR_OPERATIONS,
+    ROLES.SUPER_ADMIN,
+    ROLES.MANAGER,
+    ROLES.FINANCE_ACCOUNTS,
+    ROLES.OPERATIONS,
+  ].includes(user.role);
 
   const [snapshot, setSnapshot] = useState(null);
   const [managers, setManagers] = useState([]);
@@ -45,6 +52,8 @@ export default function EmployeeDetailModal({ employeeId, onClose, onChanged }) 
   const [error, setError] = useState("");
   const [ctcError, setCtcError] = useState("");
   const [ctcLoaded, setCtcLoaded] = useState(!canManageCtc);
+  const [ctcValue, setCtcValue] = useState("");
+  const [ctcSaving, setCtcSaving] = useState(false);
   const [saveSuccess, setSaveSuccess] = useState("");
   const [removing, setRemoving] = useState(false);
   const [reviewBusy, setReviewBusy] = useState(false);
@@ -56,7 +65,11 @@ export default function EmployeeDetailModal({ employeeId, onClose, onChanged }) 
     setReviewLastWorkingDay("");
     const snapRes = await client.get(`/employees/${employeeId}/performance-snapshot`);
     setSnapshot(snapRes.data);
-    if (canManageCtc) {
+    const targetEmployee = snapRes.data.employee;
+    const canManageTargetCtc = canManageCtc
+      && (!isManager || targetEmployee.manager_id === user.id)
+      && (targetEmployee.role !== ROLES.SUPER_ADMIN || isSuperAdmin);
+    if (isAdmin) {
       try {
         const managersRes = await client.get("/employees/managers");
         setManagers(managersRes.data);
@@ -69,17 +82,20 @@ export default function EmployeeDetailModal({ employeeId, onClose, onChanged }) 
       setManagers([]);
       setManagerLoadError("");
     }
-    let ctcFormValue = {};
-    if (canManageCtc) {
+    if (canManageTargetCtc) {
       setCtcLoaded(false);
       setCtcError("");
       try {
         const { data } = await client.get(`/employees/${employeeId}/compensation`);
-        ctcFormValue.annual_ctc = data.annual_ctc ?? "";
+        setCtcValue(data.annual_ctc ?? "");
         setCtcLoaded(true);
       } catch (err) {
         setCtcError(err?.response?.data?.message || "Could not load Annual CTC.");
       }
+    } else {
+      setCtcLoaded(false);
+      setCtcError("");
+      setCtcValue("");
     }
     const employeeShift = snapRes.data.employee.work_shift || "";
     const isPresetShift = !employeeShift || WORK_SHIFT_LABELS[employeeShift];
@@ -100,10 +116,8 @@ export default function EmployeeDetailModal({ employeeId, onClose, onChanged }) 
       work_shift_buffer_minutes: String(
         snapRes.data.employee.work_shift_buffer_minutes ?? 15,
       ),
-      ...ctcFormValue,
     });
 
-    const targetEmployee = snapRes.data.employee;
     const canViewLeaveBalance = isAdmin || targetEmployee.id === user.id || targetEmployee.manager_id === user.id;
     setLeaveBalances([]);
     setLeaveBalanceError("");
@@ -126,10 +140,15 @@ export default function EmployeeDetailModal({ employeeId, onClose, onChanged }) 
       }
     }
     setLoading(false);
-  }, [employeeId, isAdmin, canManageCtc, user.id]);
+  }, [employeeId, isAdmin, isManager, isSuperAdmin, canManageCtc, user.id]);
 
   useEffect(() => { load(); }, [load]);
   useEffect(() => { setActiveTab("overview"); }, [employeeId]);
+  useEffect(() => {
+    if (!saveSuccess) return undefined;
+    const timeoutId = window.setTimeout(() => setSaveSuccess(""), 4000);
+    return () => window.clearTimeout(timeoutId);
+  }, [saveSuccess]);
 
   // A Manager can manage permissions/edit only for their own direct report;
   // the backend enforces this too — this just avoids showing controls that
@@ -137,6 +156,9 @@ export default function EmployeeDetailModal({ employeeId, onClose, onChanged }) 
   const isOwnReport = snapshot?.employee.manager_id === user.id;
   const targetIsSuper = snapshot?.employee.role === ROLES.SUPER_ADMIN;
   const canManage = (isAdmin || isOwnReport) && (!targetIsSuper || isSuperAdmin); // only a Super Admin may touch a Super Admin
+  const canManageTargetCtc = canManageCtc
+    && (!isManager || isOwnReport)
+    && (!targetIsSuper || isSuperAdmin);
 
   const saveInfo = async () => {
     setError("");
@@ -183,6 +205,46 @@ export default function EmployeeDetailModal({ employeeId, onClose, onChanged }) 
       onChanged && onChanged();
     } catch (err) {
       setError(err?.response?.data?.message || "Could not save changes.");
+    }
+  };
+
+  const saveCtc = async () => {
+    setCtcError("");
+    setSaveSuccess("");
+    const amount = Number(ctcValue);
+    if (String(ctcValue).trim() === "" || !Number.isFinite(amount) || amount < 0) {
+      setCtcError("Annual CTC must be a non-negative finite amount.");
+      return;
+    }
+    setCtcSaving(true);
+    try {
+      const { data } = await client.put(`/employees/${employeeId}/compensation`, {
+        annual_ctc: amount,
+      });
+      setCtcValue(data.annual_ctc ?? "");
+      setSaveSuccess("Annual CTC saved successfully.");
+      onChanged?.();
+    } catch (err) {
+      setCtcError(err?.response?.data?.message || "Could not save Annual CTC.");
+    } finally {
+      setCtcSaving(false);
+    }
+  };
+
+  const deleteCtc = async () => {
+    if (!window.confirm("Are you sure you want to delete this employee's Annual CTC?")) return;
+    setCtcError("");
+    setSaveSuccess("");
+    setCtcSaving(true);
+    try {
+      await client.delete(`/employees/${employeeId}/compensation`);
+      setCtcValue("");
+      setSaveSuccess("Annual CTC deleted successfully.");
+      onChanged?.();
+    } catch (err) {
+      setCtcError(err?.response?.data?.message || "Could not delete Annual CTC.");
+    } finally {
+      setCtcSaving(false);
     }
   };
 
@@ -301,8 +363,7 @@ export default function EmployeeDetailModal({ employeeId, onClose, onChanged }) 
           {emp.employee_code} · {ROLE_LABELS[emp.role] || emp.role} · {emp.department || "—"}
         </div>
         {error && <div className="login-error">{error}</div>}
-        {saveSuccess && <p role="status" className="muted">{saveSuccess}</p>}
-        {ctcError && canManageCtc && <div className="login-error">{ctcError}</div>}
+        {ctcError && canManageTargetCtc && <div className="login-error">{ctcError}</div>}
 
         {!emp.is_active && (
           <div className="callout warn" style={{ marginBottom: 14, fontSize: 12.5 }}>
@@ -439,8 +500,8 @@ export default function EmployeeDetailModal({ employeeId, onClose, onChanged }) 
                 <div>{EMPLOYEE_CATEGORY_LABELS[emp.employee_category] || "—"}</div>
               </div>
               <div><span className="muted">Manager</span><div>{emp.manager_name || "—"}</div></div>
-              {canManageCtc && ctcLoaded && (
-                <div><span className="muted">Annual CTC</span><div>{form.annual_ctc === "" ? "—" : `₹${Number(form.annual_ctc).toLocaleString("en-IN", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`}</div></div>
+              {canManageTargetCtc && ctcLoaded && (
+                <div><span className="muted">Annual CTC</span><div>{ctcValue === "" ? "—" : `₹${Number(ctcValue).toLocaleString("en-IN", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`}</div></div>
               )}
             </div>
           ) : (
@@ -571,20 +632,7 @@ export default function EmployeeDetailModal({ employeeId, onClose, onChanged }) 
                   )}
                 </div>
               )}
-              {canManageCtc && ctcLoaded && (
-                <div className="form-field">
-                  <label htmlFor="edit-employee-annual-ctc">Annual CTC (₹)</label>
-                  <input
-                    id="edit-employee-annual-ctc"
-                    type="number"
-                    min="0"
-                    step="0.01"
-                    value={form.annual_ctc}
-                    onChange={(e) => setForm({ ...form, annual_ctc: e.target.value })}
-                  />
-                </div>
-              )}
-              {canManageCtc && (
+              {isAdmin && (
                 <div className="form-field">
                   <label>Manager</label>
                   {managerLoadError ? (
@@ -605,6 +653,50 @@ export default function EmployeeDetailModal({ employeeId, onClose, onChanged }) 
             </>
           )}
         </div>
+
+        {canManageTargetCtc && (
+          <div className="card" style={{ marginBottom: 14, padding: 14 }}>
+            <div className="card-title-row">
+              <h3 style={{ fontSize: 13 }}>Annual CTC</h3>
+            </div>
+            {!ctcLoaded ? (
+              <p className="muted" style={{ fontSize: 12 }}>Annual CTC could not be loaded.</p>
+            ) : (
+              <>
+                <div className="form-field" style={{ maxWidth: 320 }}>
+                  <label htmlFor={`employee-annual-ctc-${employeeId}`}>Annual CTC (₹)</label>
+                  <input
+                    id={`employee-annual-ctc-${employeeId}`}
+                    type="number"
+                    min="0"
+                    step="0.01"
+                    value={ctcValue}
+                    disabled={ctcSaving}
+                    onChange={(event) => setCtcValue(event.target.value)}
+                  />
+                </div>
+                <div style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
+                  <button
+                    type="button"
+                    className="btn btn-sm btn-primary"
+                    disabled={ctcSaving}
+                    onClick={saveCtc}
+                  >
+                    {ctcSaving ? "Saving…" : "Save CTC"}
+                  </button>
+                  <button
+                    type="button"
+                    className="btn btn-sm btn-danger"
+                    disabled={ctcSaving || ctcValue === ""}
+                    onClick={deleteCtc}
+                  >
+                    {ctcSaving ? "Please wait…" : "Delete CTC"}
+                  </button>
+                </div>
+              </>
+            )}
+          </div>
+        )}
 
         {/* Performance */}
         <div className="card" style={{ marginBottom: 14, padding: 14 }}>
@@ -676,6 +768,24 @@ export default function EmployeeDetailModal({ employeeId, onClose, onChanged }) 
           <button className="btn btn-outline" onClick={onClose}>Close</button>
         </div>
       </div>
+
+      {saveSuccess && (
+        <div
+          className="notice-success"
+          role="status"
+          aria-live="polite"
+          style={{
+            position: "fixed",
+            right: 24,
+            bottom: 24,
+            zIndex: 60,
+            margin: 0,
+            boxShadow: "0 8px 24px rgba(16, 24, 40, 0.18)",
+          }}
+        >
+          {saveSuccess}
+        </div>
+      )}
 
       {removing && (
         <RemoveEmployeeModal

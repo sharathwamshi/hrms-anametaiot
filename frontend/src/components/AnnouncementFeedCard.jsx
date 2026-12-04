@@ -1,6 +1,8 @@
 import { Link } from "react-router-dom";
 import { parseUtc } from "../utils/datetime";
 import { selectDashboardAnnouncements } from "../utils/officialAnnouncements.js";
+import AnnouncementLinks from "./AnnouncementLinks";
+import AnnouncementImageViewer from "./AnnouncementImageViewer";
 
 function localTime(value) {
   const parsed = parseUtc(value);
@@ -41,6 +43,11 @@ export default function AnnouncementFeedCard({ announcements, loading, error }) 
                   </span>
                 )}
               </div>
+              {announcement.kind === "official" && (
+                <div className="announcement-published-time">
+                  Published: {localTime(announcement.publish_at)}
+                </div>
+              )}
               {announcement.kind === "birthday" && (
                 <div className="announcement-birthday-people">
                   {announcement.employees.map((employee) => (
@@ -60,7 +67,14 @@ export default function AnnouncementFeedCard({ announcements, loading, error }) 
                   ))}
                 </div>
               )}
-              <p>{announcement.message}</p>
+              {announcement.message?.trim() && <p>{announcement.message}</p>}
+              {announcement.kind === "official" && (
+                <AnnouncementImageViewer
+                  images={announcement.images}
+                  imageUrl={announcement.image_url}
+                />
+              )}
+              {announcement.kind === "official" && <AnnouncementLinks links={announcement.links} />}
               <div className="announcement-feed-meta">
                 {announcement.kind === "poll" ? (
                   <>Closes: {localTime(announcement.end_at || announcement.expires_at)}</>
@@ -73,8 +87,17 @@ export default function AnnouncementFeedCard({ announcements, loading, error }) 
                         : ""}
                   </>
                 )}
-                {announcement.publish_at && <> · {localTime(announcement.publish_at)}</>}
+                {announcement.kind !== "official" && announcement.publish_at && (
+                  <> · {localTime(announcement.publish_at)}</>
+                )}
               </div>
+              {announcement.kind === "official" && (
+                <span className="announcement-category-chip">
+                  {announcement.category === "hr"
+                    ? "HR"
+                    : (announcement.category || "general").replace(/^./, (letter) => letter.toUpperCase())}
+                </span>
+              )}
               {announcement.kind === "poll" && (
                 <Link to="/announcements?tab=polls" className="btn btn-outline btn-sm">View Poll</Link>
               )}

@@ -11,7 +11,16 @@ from app.utils.compensation import normalize_annual_ctc
 from app.utils.companies import PAYROLL_COMPANIES
 from app.utils.payslip_templates import EMPLOYEE_CATEGORIES
 from app.utils.security import roles_required
-from app.roles import ADMIN_ROLES, ALL_ROLES, HR_OPERATIONS, HR_RECRUITER, MANAGER, SUPER_ADMIN
+from app.roles import (
+    ADMIN_ROLES,
+    ALL_ROLES,
+    FINANCE_ACCOUNTS,
+    HR_OPERATIONS,
+    HR_RECRUITER,
+    MANAGER,
+    OPERATIONS,
+    SUPER_ADMIN,
+)
 from sqlalchemy.exc import SQLAlchemyError
 
 bp = Blueprint("employees", __name__, url_prefix="/api/employees")
@@ -19,6 +28,13 @@ bp = Blueprint("employees", __name__, url_prefix="/api/employees")
 
 MAX_REMOVAL_REASON = 255
 COMPENSATION_FIELDS = {"annual_ctc", "ctc", "compensation"}
+CTC_MANAGEMENT_ROLES = (
+    HR_OPERATIONS,
+    SUPER_ADMIN,
+    MANAGER,
+    FINANCE_ACCOUNTS,
+    OPERATIONS,
+)
 EMPLOYEE_WORK_SHIFTS = frozenset({"08:00-17:00", "09:30-18:30"})
 WORK_SHIFT_BUFFER_OPTIONS = frozenset({5, 10, 15})
 WORK_SHIFT_PATTERN = re.compile(
@@ -190,15 +206,79 @@ def get_employee(emp_id):
 
 
 @bp.get("/<int:emp_id>/compensation")
-@roles_required(*ADMIN_ROLES)
+@roles_required(*CTC_MANAGEMENT_ROLES)
 def get_employee_compensation(emp_id):
     user = User.query.get_or_404(emp_id)
+    if user.role == SUPER_ADMIN and get_jwt().get("role") != SUPER_ADMIN:
+        return jsonify({"message": "Only a Super Admin can access a Super Admin's compensation."}), 403
+    if get_jwt().get("role") == MANAGER and user.manager_id != int(get_jwt_identity()):
+        return jsonify({"message": "You can only access CTC for your own direct reports."}), 403
     structure = SalaryStructure.query.filter_by(user_id=user.id).first()
     annual_ctc = structure.annual_ctc if structure else None
     return jsonify({
         "user_id": user.id,
         "annual_ctc": format(annual_ctc, ".2f") if annual_ctc is not None else None,
     })
+
+
+def _update_employee_ctc(user, value):
+    try:
+        annual_ctc = None if value is None else normalize_annual_ctc(value)
+    except ValueError as exc:
+        return jsonify({"message": str(exc)}), 400
+
+    structure = SalaryStructure.query.filter_by(user_id=user.id).first()
+    if structure is None and annual_ctc is not None:
+        structure = SalaryStructure(user_id=user.id)
+        db.session.add(structure)
+    if structure is not None:
+        structure.annual_ctc = annual_ctc
+
+    try:
+        db.session.commit()
+    except SQLAlchemyError:
+        db.session.rollback()
+        current_app.logger.exception("Employee CTC update failed.")
+        return jsonify({"message": "Could not update employee CTC. Please try again."}), 500
+    return jsonify({
+        "user_id": user.id,
+        "annual_ctc": format(annual_ctc, ".2f") if annual_ctc is not None else None,
+    })
+
+
+def _authorize_ctc_change(user):
+    actor_role = get_jwt().get("role")
+    actor_id = int(get_jwt_identity())
+    if user.role == SUPER_ADMIN and actor_role != SUPER_ADMIN:
+        return jsonify({"message": "Only a Super Admin can change a Super Admin's compensation."}), 403
+    if actor_role == MANAGER and user.manager_id != actor_id:
+        return jsonify({"message": "You can only change CTC for your own direct reports."}), 403
+    return None
+
+
+@bp.put("/<int:emp_id>/compensation")
+@roles_required(*CTC_MANAGEMENT_ROLES)
+def update_employee_compensation(emp_id):
+    user = User.query.get_or_404(emp_id)
+    denied = _authorize_ctc_change(user)
+    if denied:
+        return denied
+    payload = request.get_json(silent=True)
+    if not isinstance(payload, dict) or set(payload) != {"annual_ctc"}:
+        return jsonify({"message": "Provide only the annual_ctc field."}), 400
+    if payload["annual_ctc"] is None:
+        return jsonify({"message": "Use the delete action to clear Annual CTC."}), 400
+    return _update_employee_ctc(user, payload["annual_ctc"])
+
+
+@bp.delete("/<int:emp_id>/compensation")
+@roles_required(*CTC_MANAGEMENT_ROLES)
+def delete_employee_compensation(emp_id):
+    user = User.query.get_or_404(emp_id)
+    denied = _authorize_ctc_change(user)
+    if denied:
+        return denied
+    return _update_employee_ctc(user, None)
 
 
 @bp.post("")

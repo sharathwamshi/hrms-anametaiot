@@ -27,3 +27,8 @@ test("all authorized roles see one Payslips navigation item", () => {
 test("Finance & Accounts and Operations can access payroll management", () => {
   assert.deepEqual(PAYROLL_MANAGEMENT_ROLES, [ROLES.FINANCE_ACCOUNTS, ROLES.OPERATIONS]);
 });
+
+test("Finance & Accounts can open the employee directory to manage employee CTC", () => {
+  assert.ok(NAV_BY_ROLE[ROLES.FINANCE_ACCOUNTS].includes("employees"));
+  assert.ok(NAV_BY_ROLE[ROLES.OPERATIONS].includes("employees"));
+});

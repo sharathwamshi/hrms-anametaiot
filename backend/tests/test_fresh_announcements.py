@@ -1,10 +1,15 @@
 import json
 import os
 import sys
+import tempfile
 import unittest
+from io import BytesIO
 from datetime import date, datetime
 from unittest.mock import patch
 from zoneinfo import ZoneInfo
+
+from PIL import Image
+from werkzeug.datastructures import MultiDict
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
@@ -36,6 +41,8 @@ class AnnouncementTestConfig(Config):
 class FreshAnnouncementTests(unittest.TestCase):
     def setUp(self):
         self.app = create_app(AnnouncementTestConfig)
+        self.image_directory = tempfile.TemporaryDirectory()
+        self.app.config["ANNOUNCEMENT_IMAGE_FOLDER"] = self.image_directory.name
         self.context = self.app.app_context()
         self.context.push()
         db.create_all()
@@ -70,6 +77,7 @@ class FreshAnnouncementTests(unittest.TestCase):
         db.session.remove()
         db.drop_all()
         self.context.pop()
+        self.image_directory.cleanup()
 
     def add_user(self, code, name, role, **kwargs):
         user = User(
@@ -116,6 +124,13 @@ class FreshAnnouncementTests(unittest.TestCase):
             patch("app.utils.official_announcements.now_ist", return_value=FIXED_NOW),
         ):
             return getattr(self.client, method)(url, **kwargs)
+
+    def image_upload(self, extension):
+        image_format = "PNG" if extension == "png" else "JPEG"
+        image = BytesIO()
+        Image.new("RGB", (4, 4), (240, 120, 20)).save(image, format=image_format)
+        mime_type = "image/png" if image_format == "PNG" else "image/jpeg"
+        return (BytesIO(image.getvalue()), f"announcement.{extension}", mime_type)
 
     def test_non_employee_roles_can_manage_and_sender_is_from_authenticated_profile(self):
         for role, key in (
@@ -170,6 +185,243 @@ class FreshAnnouncementTests(unittest.TestCase):
             ).status_code,
             403,
         )
+
+    def test_image_upload_is_private_and_limited_to_announcement_recipients(self):
+        response = self.request_at_fixed_time(
+            "post",
+            "/api/announcements",
+            headers=self.headers["hr"],
+            data={
+                "payload": json.dumps(self.payload()),
+                "image": self.image_upload("png"),
+            },
+        )
+        self.assertEqual(response.status_code, 201)
+        announcement = response.get_json()
+        self.assertEqual(announcement["image_count"], 1)
+        self.assertEqual(announcement["image_url"], announcement["images"][0]["image_url"])
+
+        image_response = self.request_at_fixed_time(
+            "get",
+            f"/api{announcement['image_url']}",
+            headers=self.headers["employee"],
+        )
+        self.assertEqual(image_response.status_code, 200)
+        self.assertEqual(image_response.mimetype, "image/png")
+        self.assertEqual(image_response.headers["Cache-Control"], "private, no-store")
+        self.assertTrue(image_response.data.startswith(b"\x89PNG"))
+        image_response.close()
+
+        unauthorized = self.request_at_fixed_time(
+            "get",
+            f"/api{announcement['image_url']}",
+            headers=self.headers["other"],
+        )
+        self.assertEqual(unauthorized.status_code, 404)
+
+        manager_access = self.request_at_fixed_time(
+            "get",
+            f"/api{announcement['image_url']}",
+            headers=self.headers["manager"],
+        )
+        self.assertEqual(manager_access.status_code, 200)
+        manager_access.close()
+
+    def test_multiple_images_can_be_uploaded_together_and_keep_their_order(self):
+        response = self.request_at_fixed_time(
+            "post",
+            "/api/announcements",
+            headers=self.headers["hr"],
+            data=MultiDict([
+                ("payload", json.dumps(self.payload())),
+                ("images", self.image_upload("png")),
+                ("images", self.image_upload("jpg")),
+            ]),
+        )
+        self.assertEqual(response.status_code, 201)
+        announcement = response.get_json()
+        self.assertEqual(announcement["image_count"], 2)
+        self.assertEqual(
+            [image["filename"] for image in announcement["images"]],
+            ["announcement.png", "announcement.jpg"],
+        )
+        self.assertEqual(len(os.listdir(self.image_directory.name)), 2)
+
+        for image in announcement["images"]:
+            image_response = self.request_at_fixed_time(
+                "get",
+                f"/api{image['image_url']}",
+                headers=self.headers["employee"],
+            )
+            self.assertEqual(image_response.status_code, 200)
+            image_response.close()
+
+    def test_image_is_preserved_when_editing_and_can_be_replaced_or_removed(self):
+        created = self.request_at_fixed_time(
+            "post",
+            "/api/announcements",
+            headers=self.headers["hr"],
+            data={
+                "payload": json.dumps(self.payload()),
+                "image": self.image_upload("png"),
+            },
+        )
+        announcement = created.get_json()
+        original_image = announcement["images"][0]
+        image_path = f"/api{original_image['image_url']}"
+
+        preserved = self.request_at_fixed_time(
+            "put",
+            f"/api/announcements/{announcement['id']}",
+            headers=self.headers["hr"],
+            json=self.payload(title="Edited announcement"),
+        )
+        self.assertEqual(preserved.status_code, 200)
+        self.assertEqual(preserved.get_json()["image_url"], announcement["image_url"])
+        self.assertEqual(preserved.get_json()["image_count"], 1)
+        preserved_image = self.request_at_fixed_time(
+            "get", image_path, headers=self.headers["employee"]
+        )
+        self.assertEqual(preserved_image.status_code, 200)
+        preserved_image.close()
+
+        replaced = self.request_at_fixed_time(
+            "put",
+            f"/api/announcements/{announcement['id']}",
+            headers=self.headers["hr"],
+            data={
+                "payload": json.dumps(self.payload(title="Replacement image")),
+                "image": self.image_upload("jpg"),
+            },
+        )
+        self.assertEqual(replaced.status_code, 200)
+        self.assertEqual(replaced.get_json()["image_count"], 2)
+        self.assertEqual(len(os.listdir(self.image_directory.name)), 2)
+        replacement_image_url = replaced.get_json()["images"][1]["image_url"]
+        replacement_image = self.request_at_fixed_time(
+            "get",
+            f"/api{replacement_image_url}",
+            headers=self.headers["employee"],
+        )
+        self.assertEqual(replacement_image.mimetype, "image/jpeg")
+        self.assertTrue(replacement_image.data.startswith(b"\xff\xd8\xff"))
+        replacement_image.close()
+
+        remove_first = self.request_at_fixed_time(
+            "put",
+            f"/api/announcements/{announcement['id']}",
+            headers=self.headers["hr"],
+            data=MultiDict([
+                ("payload", json.dumps(self.payload(title="First image removed"))),
+                ("remove_image_ids", original_image["id"]),
+                ("empty_image", (BytesIO(), "", "application/octet-stream")),
+            ]),
+        )
+        self.assertEqual(remove_first.status_code, 200)
+        self.assertEqual(remove_first.get_json()["image_count"], 1)
+        self.assertEqual(remove_first.get_json()["images"][0]["image_url"], replacement_image_url)
+        self.assertEqual(len(os.listdir(self.image_directory.name)), 1)
+        self.assertEqual(
+            self.request_at_fixed_time(
+                "get", image_path, headers=self.headers["employee"]
+            ).status_code,
+            404,
+        )
+
+        removed = self.request_at_fixed_time(
+            "put",
+            f"/api/announcements/{announcement['id']}",
+            headers=self.headers["hr"],
+            data={
+                "payload": json.dumps(self.payload(title="All images removed")),
+                "remove_image": "true",
+                "empty_image": (BytesIO(), "", "application/octet-stream"),
+            },
+        )
+        self.assertEqual(removed.status_code, 200)
+        self.assertIsNone(removed.get_json()["image_url"])
+        self.assertEqual(os.listdir(self.image_directory.name), [])
+        self.assertEqual(
+            self.request_at_fixed_time(
+                "get", image_path, headers=self.headers["employee"]
+            ).status_code,
+            404,
+        )
+
+    def test_image_upload_rejects_unsupported_and_mismatched_files(self):
+        unsupported = self.request_at_fixed_time(
+            "post",
+            "/api/announcements",
+            headers=self.headers["hr"],
+            data={
+                "payload": json.dumps(self.payload()),
+                "image": (BytesIO(b"not an image"), "announcement.gif", "image/gif"),
+            },
+        )
+        self.assertEqual(unsupported.status_code, 400)
+
+        mismatched = self.request_at_fixed_time(
+            "post",
+            "/api/announcements",
+            headers=self.headers["hr"],
+            data={
+                "payload": json.dumps(self.payload()),
+                "image": self.image_upload("jpg")[:1] + ("announcement.png", "image/png"),
+            },
+        )
+        self.assertEqual(mismatched.status_code, 400)
+
+        too_large = self.request_at_fixed_time(
+            "post",
+            "/api/announcements",
+            headers=self.headers["hr"],
+            data={
+                "payload": json.dumps(self.payload()),
+                "image": (
+                    BytesIO(b"x" * (5 * 1024 * 1024 + 1)),
+                    "announcement.png",
+                    "image/png",
+                ),
+            },
+        )
+        self.assertEqual(too_large.status_code, 400)
+
+    def test_legacy_single_image_is_returned_as_a_one_image_collection(self):
+        upload = self.image_upload("png")
+        storage_key = f"{'a' * 32}.png"
+        with open(os.path.join(self.image_directory.name, storage_key), "wb") as saved:
+            saved.write(upload[0].read())
+        announcement = Announcement(
+            title="Legacy announcement",
+            body="Existing image attachment",
+            image_filename=storage_key,
+            posted_by=self.hr.id,
+            audiences={
+                "everyone": False,
+                "user_ids": [self.employee.id],
+                "department_ids": [],
+                "roles": [],
+            },
+            publish_at=utc_naive(FIXED_NOW),
+        )
+        db.session.add(announcement)
+        db.session.commit()
+
+        response = self.request_at_fixed_time(
+            "get",
+            "/api/announcements",
+            headers=self.headers["employee"],
+        )
+        legacy = next(item for item in response.get_json() if item["id"] == announcement.id)
+        self.assertEqual(legacy["image_count"], 1)
+        self.assertEqual(legacy["images"][0]["filename"], storage_key)
+        image_response = self.request_at_fixed_time(
+            "get",
+            f"/api{legacy['images'][0]['image_url']}",
+            headers=self.headers["employee"],
+        )
+        self.assertEqual(image_response.status_code, 200)
+        image_response.close()
 
     def test_visibility_uses_selected_users_departments_and_roles(self):
         cases = [
@@ -437,6 +689,116 @@ class FreshAnnouncementTests(unittest.TestCase):
             ),
         )
         self.assertEqual(invalid_expiry.status_code, 400)
+
+    def test_links_create_edit_preserve_order_and_are_returned_to_dashboard(self):
+        links = [
+            {"text": "Employee Portal", "url": "https://company.com/portal"},
+            {"text": "Leave Management", "url": "http://company.com/leave"},
+        ]
+        created = self.request_at_fixed_time(
+            "post",
+            "/api/announcements",
+            headers=self.headers["hr"],
+            json=self.payload(links=links),
+        )
+        self.assertEqual(created.status_code, 201)
+        announcement_id = created.get_json()["id"]
+        self.assertEqual(created.get_json()["links"], links)
+
+        visible = self.request_at_fixed_time(
+            "get",
+            "/api/announcements",
+            headers=self.headers["employee"],
+        )
+        self.assertEqual(visible.get_json()[0]["links"], links)
+        dashboard = self.request_at_fixed_time(
+            "get",
+            "/api/dashboard/summary",
+            headers=self.headers["employee"],
+        )
+        dashboard_item = next(
+            item for item in dashboard.get_json()["recent_announcements"]
+            if item.get("id") == announcement_id
+        )
+        self.assertEqual(dashboard_item["links"], links)
+
+        preserved = self.client.put(
+            f"/api/announcements/{announcement_id}",
+            headers=self.headers["hr"],
+            json=self.payload(title="Updated without links field"),
+        )
+        self.assertEqual(preserved.status_code, 200)
+        self.assertEqual(preserved.get_json()["links"], links)
+
+        updated_links = [{"text": "Updated portal", "url": "https://company.com/new-portal"}]
+        updated = self.client.put(
+            f"/api/announcements/{announcement_id}",
+            headers=self.headers["hr"],
+            json=self.payload(links=updated_links),
+        )
+        self.assertEqual(updated.status_code, 200)
+        self.assertEqual(updated.get_json()["links"], updated_links)
+
+        removed = self.client.put(
+            f"/api/announcements/{announcement_id}",
+            headers=self.headers["hr"],
+            json=self.payload(links=[]),
+        )
+        self.assertEqual(removed.status_code, 200)
+        self.assertEqual(removed.get_json()["links"], [])
+
+        no_links = self.client.post(
+            "/api/announcements",
+            headers=self.headers["hr"],
+            json=self.payload(title="Announcement without links"),
+        )
+        self.assertEqual(no_links.status_code, 201)
+        self.assertEqual(no_links.get_json()["links"], [])
+
+    def test_announcement_links_reject_unsafe_or_invalid_urls(self):
+        for url in (
+            "javascript:alert(1)",
+            "data:text/html,unsafe",
+            "ftp://company.com/file",
+            "//company.com/portal",
+            "https://",
+            "https://user:password@company.com/portal",
+        ):
+            with self.subTest(url=url):
+                response = self.client.post(
+                    "/api/announcements",
+                    headers=self.headers["hr"],
+                    json=self.payload(links=[{"text": "Portal", "url": url}]),
+                )
+                self.assertEqual(response.status_code, 400)
+
+    def test_announcement_with_only_links_is_supported(self):
+        links = [{"text": "Employee Portal", "url": "https://company.com/portal"}]
+        created = self.request_at_fixed_time(
+            "post",
+            "/api/announcements",
+            headers=self.headers["hr"],
+            json=self.payload(message="", links=links),
+        )
+        self.assertEqual(created.status_code, 201)
+        self.assertEqual(created.get_json()["message"], "")
+        self.assertEqual(created.get_json()["links"], links)
+
+        visible = self.request_at_fixed_time(
+            "get",
+            "/api/announcements",
+            headers=self.headers["employee"],
+        )
+        self.assertEqual(visible.get_json()[0]["message"], "")
+        self.assertEqual(visible.get_json()[0]["links"], links)
+
+    def test_announcement_requires_a_message_or_at_least_one_link(self):
+        response = self.client.post(
+            "/api/announcements",
+            headers=self.headers["hr"],
+            json=self.payload(message="", links=[]),
+        )
+        self.assertEqual(response.status_code, 400)
 
     def test_birthdays_are_private_dynamic_and_use_ist_date_with_leap_day_policy(self):
         self.employee.designation = "Designer"

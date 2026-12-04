@@ -35,7 +35,9 @@ export default function Employees() {
   const isSuperAdmin = user.role === ROLES.SUPER_ADMIN;
   const isHrOps = user.role === ROLES.HR_OPERATIONS || isSuperAdmin; // Super Admin has HR-Operations-level people admin
   const isManager = user.role === ROLES.MANAGER;
-  const canManageCtc = isHrOps || isManager;
+  const canManageCtc = isHrOps || isManager
+    || user.role === ROLES.FINANCE_ACCOUNTS
+    || user.role === ROLES.OPERATIONS;
   const canOnboard = isHrOps || isManager;
   const [employees, setEmployees] = useState([]);
   const [resignationRequests, setResignationRequests] = useState([]);

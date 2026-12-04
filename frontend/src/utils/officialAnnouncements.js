@@ -46,6 +46,42 @@ export function sortAnnouncementsByPublication(items) {
   });
 }
 
+export function safeAnnouncementLinkUrl(value) {
+  if (typeof value !== "string") return null;
+  try {
+    const url = new URL(value);
+    if (
+      !["http:", "https:"].includes(url.protocol)
+      || !url.hostname
+      || url.username
+      || url.password
+    ) return null;
+    return url.href;
+  } catch {
+    return null;
+  }
+}
+
+export const MAX_ANNOUNCEMENT_IMAGE_BYTES = 5 * 1024 * 1024;
+export const MAX_ANNOUNCEMENT_UPLOAD_BYTES = 8 * 1024 * 1024;
+export const MAX_ANNOUNCEMENT_TOTAL_IMAGE_BYTES = 50 * 1024 * 1024;
+
+export function validateAnnouncementImageFile(file) {
+  if (!file) return null;
+  const extension = file.name?.toLowerCase().match(/\.([^.]+)$/)?.[1];
+  const expectedMime = {
+    png: "image/png",
+    jpg: "image/jpeg",
+    jpeg: "image/jpeg",
+  }[extension];
+  if (!expectedMime || (file.type && file.type.toLowerCase() !== expectedMime)) {
+    return "Choose a PNG, JPG, or JPEG image.";
+  }
+  if (!file.size) return "The selected image is empty.";
+  if (file.size > MAX_ANNOUNCEMENT_IMAGE_BYTES) return "Images must be 5 MB or smaller.";
+  return null;
+}
+
 export function selectDashboardAnnouncements(items, now = new Date()) {
   const nowMs = now.getTime();
   const eligible = items.filter((announcement) => {

@@ -54,7 +54,7 @@ export const NAV_BY_ROLE = {
     "allCandidates", "recruiters", "vendors", "allPlacements", "announcements", "insurance", "resignation", "profile",
   ],
   [ROLES.FINANCE_ACCOUNTS]: [
-    "dashboard", "attendance", "leave", "payslips", "allCandidates", "recruiters",
+    "dashboard", "employees", "attendance", "leave", "payslips", "allCandidates", "recruiters",
     "vendors", "allPlacements", "announcements", "insurance", "resignation", "profile",
   ],
   [ROLES.OPERATIONS]: [
