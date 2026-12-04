@@ -47,8 +47,8 @@ SALARY_STRUCTURE_ACTIVITY_ACTIONS = {
 }
 PUBLISHED_STATUSES = {"published", "updated", "paid"}
 VKALPA_PDF_RENDER_VERSION = "header-v2"
-EMPLOYER_PF_PDF_DISPLAY_VERSION = "percentage-v1"
-REFERENCE_PDF_RENDER_VERSION = "net-pay-and-font-v1"
+EMPLOYER_PF_PDF_DISPLAY_VERSION = "amount-and-percentage-v2"
+REFERENCE_PDF_RENDER_VERSION = "reference-pdf-v4"
 EMPLOYEE_INFO_FIELDS = (
     "designation", "department", "date_of_joining", "pan", "pf_number",
     "uan_number", "bank_name", "bank_account_name", "bank_account_number",
@@ -376,6 +376,16 @@ def _component_totals(payslips):
                 key = _canonical_component(item.get("name"))
                 totals[category][key] = totals[category].get(key, 0) + float(item.get("amount") or 0)
     return totals
+
+
+def _component_ytd_before_period(user_id, month, year):
+    start_year = _financial_year_start(year, month)
+    records = _period_payslips(user_id, start_year, 4, month, year)
+    prior_records = [
+        row for row in records
+        if row.year != year or row.month != month
+    ]
+    return _component_totals(prior_records)
 
 
 def _template_arrears_by_employee(salary_template):
@@ -1022,6 +1032,20 @@ def preview_bulk_payslips():
     except ValueError as exc:
         return jsonify({"message": str(exc)}), 400
     return jsonify({"previews": previews})
+
+
+@bp.get("/people/<int:user_id>/component-ytd")
+@roles_required(*PAYROLL_EDIT_ROLES)
+def employee_component_ytd(user_id):
+    User.query.get_or_404(user_id)
+    try:
+        month, year = _validate_period({
+            "month": request.args.get("month"),
+            "year": request.args.get("year"),
+        })
+    except ValueError as exc:
+        return jsonify({"message": str(exc)}), 400
+    return jsonify(_component_ytd_before_period(user_id, month, year))
 
 
 @bp.post("/generate-selected")

@@ -125,6 +125,31 @@ class AttendanceWorkRuleTests(unittest.TestCase):
                 )
                 self.assertEqual(response.get_json()["check_in_status"], "late")
 
+    def test_manual_shift_uses_company_buffer_for_late_arrival(self):
+        employee = db.session.get(User, self.employee_id)
+        employee.work_shift = "10:00-19:00"
+        db.session.commit()
+        policy = self.client.put(
+            "/api/attendance/policy",
+            headers=self.headers["manager"],
+            json={"attendance_buffer_minutes": 10},
+        )
+        self.assertEqual(policy.status_code, 200)
+
+        day = company_today()
+        for hour, minute, expected in (
+            (10, 0, "in_time"),
+            (10, 10, "in_time"),
+            (10, 11, "late"),
+        ):
+            response = self._correct(
+                self.employee_id,
+                ist_iso(day, hour, minute),
+                ist_iso(day, 19, 0),
+            )
+            self.assertEqual(response.status_code, 200, response.get_json())
+            self.assertEqual(response.get_json()["check_in_status"], expected)
+
     def test_early_shift_uses_employee_buffer_and_marks_later_arrivals_late(self):
         employee = db.session.get(User, self.employee_id)
         employee.work_shift = "08:00-17:00"

@@ -142,7 +142,7 @@ def _component_table(
     header_height, total_height = 26, 22
     row_height = min(23, max(13, (max_height - header_height - total_height) / max(1, len(entries))))
     label_width = width * 0.40
-    value_width = (width - label_width) / 3
+    value_width = (width - label_width) / 2
     bottom = top - header_height - row_height * len(entries) - total_height
 
     if variant == "vkalpa":
@@ -154,7 +154,6 @@ def _component_table(
         c.drawString(x + 10, top - 17, title)
         c.setFont(FONT_BOLD, 7)
         c.drawRightString(x + label_width + value_width - 5, top - 17, "Current")
-        c.drawRightString(x + label_width + value_width * 2 - 5, top - 17, "YTD")
         c.drawRightString(x + width - 8, top - 17, "MTD")
     else:
         c.setFillColor(primary if title == "EARNINGS" else accent)
@@ -164,7 +163,6 @@ def _component_table(
         c.drawString(x + 9, top - 17, title)
         c.setFont(FONT_BOLD, 7)
         c.drawRightString(x + label_width + value_width - 5, top - 17, "Current")
-        c.drawRightString(x + label_width + value_width * 2 - 5, top - 17, "YTD")
         c.drawRightString(x + width - 8, top - 17, "MTD")
         c.setStrokeColor(primary)
         c.setLineWidth(0.65)
@@ -193,9 +191,22 @@ def _component_table(
         text_y = row_bottom + (row_height - 8) / 2 + 1
         c.setFillColor(colors.HexColor("#1F2937"))
         label_font = FONT_BOLD if variant != "vkalpa" else FONT_REGULAR
+        is_employer_pf = (
+            title == "DEDUCTIONS"
+            and str(item.get("name") or "").strip().casefold() in {"employer pf", "employer provident fund"}
+        )
+        employer_pf_rate = (salary_component_percentages or {}).get("employer pf")
+        label = item.get("name")
+        show_employer_pf_rate = (
+            is_employer_pf
+            and employer_pf_rate
+            and employer_pf_rate.get("percentage") is not None
+        )
+        if show_employer_pf_rate:
+            rate = float(employer_pf_rate["percentage"])
         _draw_wrapped(
             c,
-            item.get("name"),
+            label,
             x + 8,
             text_y + 7,
             label_width - 16,
@@ -204,24 +215,13 @@ def _component_table(
             leading=7,
             max_lines=3,
         )
+        if show_employer_pf_rate:
+            c.setFillColor(colors.HexColor("#1F2937"))
+            c.setFont(FONT_REGULAR, 5.5)
+            c.drawString(x + 8, text_y, f"{rate:g}% of Basic")
         c.setFont(FONT_REGULAR, 7)
-        is_employer_pf = (
-            title == "DEDUCTIONS"
-            and str(item.get("name") or "").strip().casefold() in {"employer pf", "employer provident fund"}
-        )
-        employer_pf_rate = (salary_component_percentages or {}).get("employer pf")
-        if is_employer_pf and employer_pf_rate and employer_pf_rate.get("percentage") is not None:
-            rate = float(employer_pf_rate["percentage"])
-            c.setFont(FONT_REGULAR, 5.5)
-            c.drawRightString(x + label_width + value_width - 5, text_y, f"{rate:g}% of Basic")
-        else:
-            _draw_amount(c, x + label_width + value_width - 5, text_y, item.get("amount"), size=6.5)
-            _draw_amount(c, x + label_width + value_width * 2 - 5, text_y, item.get("ytd"), size=6.5)
-            _draw_amount(c, x + width - 8, text_y, item.get("mtd"), size=6.5)
-        if is_employer_pf and employer_pf_rate and employer_pf_rate.get("percentage") is not None:
-            c.setFont(FONT_REGULAR, 5.5)
-            c.drawRightString(x + label_width + value_width * 2 - 5, text_y, "--")
-            c.drawRightString(x + width - 8, text_y, "--")
+        _draw_amount(c, x + label_width + value_width - 5, text_y, item.get("amount"), size=6.5)
+        _draw_amount(c, x + width - 8, text_y, item.get("mtd"), size=6.5)
         y = row_bottom
 
     c.setFillColor(colors.HexColor("#E8F0F5") if variant == "acknowledger" else (
@@ -244,7 +244,6 @@ def _employee_details(employee, working, paid, days_on_leave, lop, variant, mont
         ("Employee Name", employee.get("full_name")),
         ("Employee ID", employee.get("employee_code")),
         ("Employment Type", employee.get("employment_type")),
-        ("Annual CTC", f"INR {float(employee['annual_ctc']):,.2f}" if employee.get("annual_ctc") is not None else "Not set"),
         ("Designation", employee.get("designation")),
         ("Department", employee.get("department")),
         ("Date of Joining", employee.get("date_of_joining")),
@@ -262,7 +261,6 @@ def _employee_details(employee, working, paid, days_on_leave, lop, variant, mont
         ("PF Number", employee.get("pf_number")),
         ("UAN", employee.get("uan_number") or employee.get("uan")),
         ("Bank Name", employee.get("bank_name")),
-        ("Bank Account Name", employee.get("bank_account_name")),
         ("A/C Number", employee.get("bank_account_number")),
         ("Pay Mode", employee.get("pay_mode")),
     ]
@@ -296,12 +294,10 @@ def _draw_details(c, employee, working, paid, days_on_leave, lop, primary, varia
     c.line(PAGE_WIDTH / 2, bottom + 10, PAGE_WIDTH / 2, top - 10)
 
     c.setFont(FONT_REGULAR, 8.3)
-    for index in range(rows):
-        y = top - 14 - index * row_height
-        for column, items in enumerate((left, right)):
-            if index >= len(items):
-                continue
-            label, value = items[index]
+    for column, items in enumerate((left, right)):
+        row_step = row_height * (rows - 1) / max(len(items) - 1, 1)
+        for index, (label, value) in enumerate(items):
+            y = top - 14 - index * row_step
             start_x = x + 24 if column == 0 else PAGE_WIDTH / 2 + 22
             c.setFillColor(primary)
             c.setFont(FONT_BOLD, 8.1)
@@ -357,7 +353,7 @@ def _draw_acknowledger_header(c, template, month, year):
     c.drawString(350, PAGE_HEIGHT - 35, template.get("company_name") or "Acknowledger First Pvt Ltd")
     _draw_wrapped(c, template.get("address"), 350, PAGE_HEIGHT - 53, PAGE_WIDTH - 370, size=8.5, leading=13, max_lines=7)
     c.setFillColor(primary)
-    c.rect(0, PAGE_HEIGHT - 173, PAGE_WIDTH, 31, fill=1, stroke=0)
+    c.rect(0, PAGE_HEIGHT - 203, PAGE_WIDTH, 31, fill=1, stroke=0)
     c.setFillColor(accent)
     p = c.beginPath()
     p.moveTo(216, PAGE_HEIGHT - 197)
@@ -368,7 +364,7 @@ def _draw_acknowledger_header(c, template, month, year):
     c.drawPath(p, fill=1, stroke=0)
     c.setFillColor(colors.white)
     c.setFont(FONT_BOLD, 18)
-    c.drawCentredString(PAGE_WIDTH / 2, PAGE_HEIGHT - 166, "PAYSLIP")
+    c.drawCentredString(PAGE_WIDTH / 2, PAGE_HEIGHT - 187, "PAYSLIP")
     c.setFillColor(primary)
     c.setFont(FONT_BOLD, 12)
     c.drawCentredString(PAGE_WIDTH / 2, PAGE_HEIGHT - 218, f"For The Month Of {MONTHS[month]} {year}")
