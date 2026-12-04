@@ -100,8 +100,11 @@ class Attendance(db.Model):
             local_check_in.hour * 3600 + local_check_in.minute * 60
             + local_check_in.second + local_check_in.microsecond / 1_000_000
         )
-        is_early_shift = self.user and self.user.work_shift == "08:00-17:00"
-        official_check_in_minutes = 8 * 60 if is_early_shift else 9 * 60 + 30
+        work_shift = self.user.work_shift if self.user else None
+        shift_start = work_shift.split("-", 1)[0] if work_shift else "09:30"
+        shift_hour, shift_minute = map(int, shift_start.split(":"))
+        official_check_in_minutes = shift_hour * 60 + shift_minute
+        is_early_shift = work_shift == "08:00-17:00"
         official_check_in_seconds = official_check_in_minutes * 60
         if check_in_seconds <= official_check_in_seconds:
             return "in_time"

@@ -19,6 +19,12 @@ const WORK_SHIFT_LABELS = {
   "09:30-18:30": "9:30 AM to 6:30 PM",
 };
 const EARLY_WORK_SHIFT = "08:00-17:00";
+const MANUAL_WORK_SHIFT = "manual";
+const EMPLOYEE_CATEGORY_LABELS = {
+  full_time: "Full-time",
+  part_time: "Part-time",
+  internship: "Intern",
+};
 
 export default function EmployeeDetailModal({ employeeId, onClose, onChanged }) {
   const { user } = useAuth();
@@ -91,14 +97,22 @@ export default function EmployeeDetailModal({ employeeId, onClose, onChanged }) 
       setCtcError("");
       setCtcValue("");
     }
+    const employeeShift = snapRes.data.employee.work_shift || "";
+    const isPresetShift = !employeeShift || WORK_SHIFT_LABELS[employeeShift];
+    const [customShiftStart = "", customShiftEnd = ""] = isPresetShift
+      ? ["", ""]
+      : employeeShift.split("-", 2);
     setForm({
       full_name: snapRes.data.employee.full_name,
       phone: snapRes.data.employee.phone || "",
       designation: snapRes.data.employee.designation || "",
       role: snapRes.data.employee.role,
+      employee_category: snapRes.data.employee.employee_category || "",
       company_name: snapRes.data.employee.company_name || PAYROLL_COMPANIES[1],
       manager_id: snapRes.data.employee.manager_id ? String(snapRes.data.employee.manager_id) : "",
-      work_shift: snapRes.data.employee.work_shift || "",
+      work_shift: isPresetShift ? employeeShift : MANUAL_WORK_SHIFT,
+      custom_shift_start: customShiftStart,
+      custom_shift_end: customShiftEnd,
       work_shift_buffer_minutes: String(
         snapRes.data.employee.work_shift_buffer_minutes ?? 15,
       ),
@@ -150,7 +164,31 @@ export default function EmployeeDetailModal({ employeeId, onClose, onChanged }) 
     setError("");
     setSaveSuccess("");
     const payload = { ...form };
-    delete payload.annual_ctc;
+    delete payload.custom_shift_start;
+    delete payload.custom_shift_end;
+    if (form.employee_category === "") payload.employee_category = null;
+    if (form.work_shift === MANUAL_WORK_SHIFT) {
+      if (!form.custom_shift_start || !form.custom_shift_end || form.custom_shift_start === form.custom_shift_end) {
+        setError("Enter different start and end times for the manual shift.");
+        return;
+      }
+      payload.work_shift = `${form.custom_shift_start}-${form.custom_shift_end}`;
+      delete payload.work_shift_buffer_minutes;
+    }
+    if (canManageCtc && ctcLoaded) {
+      if (String(form.annual_ctc).trim() === "") {
+        payload.annual_ctc = null;
+      } else {
+        const annualCtc = Number(form.annual_ctc);
+        if (!Number.isFinite(annualCtc) || annualCtc < 0) {
+          setError("Annual CTC must be a non-negative finite amount.");
+          return;
+        }
+        payload.annual_ctc = annualCtc;
+      }
+    } else {
+      delete payload.annual_ctc;
+    }
     if (form.work_shift === EARLY_WORK_SHIFT) {
       payload.work_shift_buffer_minutes = Number(form.work_shift_buffer_minutes || 15);
     } else {
@@ -447,12 +485,19 @@ export default function EmployeeDetailModal({ employeeId, onClose, onChanged }) 
               <div><span className="muted">Company</span><div>{emp.company_name || PAYROLL_COMPANIES[1]}</div></div>
               <div>
                 <span className="muted">Shift</span>
-                <div>{WORK_SHIFT_LABELS[emp.work_shift] || "—"}</div>
+                <div>
+                  {WORK_SHIFT_LABELS[emp.work_shift]
+                    || (emp.work_shift ? `Manual: ${emp.work_shift.replace("-", " to ")}` : "—")}
+                </div>
                 {emp.work_shift === EARLY_WORK_SHIFT && (
                   <div className="muted" style={{ marginTop: 3 }}>
                     On-time buffer: {emp.work_shift_buffer_minutes ?? 15} minutes
                   </div>
                 )}
+              </div>
+              <div>
+                <span className="muted">Employment type</span>
+                <div>{EMPLOYEE_CATEGORY_LABELS[emp.employee_category] || "—"}</div>
               </div>
               <div><span className="muted">Manager</span><div>{emp.manager_name || "—"}</div></div>
               {canManageTargetCtc && ctcLoaded && (
@@ -507,6 +552,19 @@ export default function EmployeeDetailModal({ employeeId, onClose, onChanged }) 
               {canManage && (
                 <div className="form-grid">
                   <div className="form-field">
+                    <label htmlFor={`edit-employee-employment-type-${employeeId}`}>Employment type</label>
+                    <select
+                      id={`edit-employee-employment-type-${employeeId}`}
+                      value={form.employee_category}
+                      onChange={(event) => setForm({ ...form, employee_category: event.target.value })}
+                    >
+                      <option value="">Not set</option>
+                      <option value="full_time">Full-time</option>
+                      <option value="part_time">Part-time</option>
+                      <option value="internship">Intern</option>
+                    </select>
+                  </div>
+                  <div className="form-field">
                     <label htmlFor={`edit-employee-shift-${employeeId}`}>Employee Shift</label>
                     <select
                       id={`edit-employee-shift-${employeeId}`}
@@ -517,14 +575,46 @@ export default function EmployeeDetailModal({ employeeId, onClose, onChanged }) 
                         work_shift_buffer_minutes: event.target.value === EARLY_WORK_SHIFT
                           ? form.work_shift_buffer_minutes || "15"
                           : "",
+                        custom_shift_start: event.target.value === MANUAL_WORK_SHIFT
+                          ? form.custom_shift_start || ""
+                          : "",
+                        custom_shift_end: event.target.value === MANUAL_WORK_SHIFT
+                          ? form.custom_shift_end || ""
+                          : "",
                       })}
                     >
                       <option value="">No shift assigned</option>
                       {Object.entries(WORK_SHIFT_LABELS).map(([value, label]) => (
                         <option key={value} value={value}>{label}</option>
                       ))}
+                      <option value={MANUAL_WORK_SHIFT}>Enter shift times</option>
                     </select>
                   </div>
+                  {form.work_shift === MANUAL_WORK_SHIFT && (
+                    <>
+                      <div className="form-field">
+                        <label htmlFor={`edit-employee-custom-shift-start-${employeeId}`}>Shift start time</label>
+                        <input
+                          id={`edit-employee-custom-shift-start-${employeeId}`}
+                          type="time"
+                          required
+                          value={form.custom_shift_start}
+                          onChange={(event) => setForm({ ...form, custom_shift_start: event.target.value })}
+                        />
+                      </div>
+                      <div className="form-field">
+                        <label htmlFor={`edit-employee-custom-shift-end-${employeeId}`}>Shift end time</label>
+                        <input
+                          id={`edit-employee-custom-shift-end-${employeeId}`}
+                          type="time"
+                          required
+                          value={form.custom_shift_end}
+                          onChange={(event) => setForm({ ...form, custom_shift_end: event.target.value })}
+                        />
+                        <small className="muted">Late arrivals use the company attendance buffer.</small>
+                      </div>
+                    </>
+                  )}
                   {form.work_shift === EARLY_WORK_SHIFT && (
                     <div className="form-field">
                       <label htmlFor={`edit-employee-shift-buffer-${employeeId}`}>On-time arrival buffer</label>

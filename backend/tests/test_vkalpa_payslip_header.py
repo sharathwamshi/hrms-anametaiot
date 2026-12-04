@@ -18,7 +18,13 @@ def test_all_company_layouts_use_shared_font_and_ana_meta_net_pay_layout():
         generate_reference_payslip_pdf(
             pdf,
             template=default_company_template(company_name),
-            employee_info={"full_name": "Test Employee", "employee_code": "TEST-01"},
+            employee_info={
+                "full_name": "Test Employee",
+                "employee_code": "TEST-01",
+                "employment_type": "Full Time",
+                "annual_ctc": 600000,
+                "bank_account_name": "Confidential Holder",
+            },
             month=11,
             year=2026,
             earnings=[
@@ -58,6 +64,17 @@ def test_all_company_layouts_use_shared_font_and_ana_meta_net_pay_layout():
             assert all("BitstreamVeraSans" in char["fontname"] for char in page.chars)
             text = " ".join((page.extract_text() or "").split())
             assert "Thirty Six Thousand Four Hundred Sixty Seven Rupees and Sixty Six Paise Only" in text
+            assert "Annual CTC" not in text
+            assert "600,000.00" not in text
+            assert "Bank Account Name" not in text
+            assert "Confidential Holder" not in text
+            assert "YTD" not in text
+            assert "Current" in text
+            assert "MTD" in text
+            words = page.extract_words()
+            pan = next(word for word in words if word["text"] == "PAN")
+            pay_mode = next(word for word in words if word["text"] == "Mode")
+            assert abs(pan["top"] - pay_mode["top"]) < 1
             if company_name == "Ana Meta IoT":
                 words = page.extract_words()
                 note = next(word for word in words if word["text"] == "Note*")
@@ -66,6 +83,24 @@ def test_all_company_layouts_use_shared_font_and_ana_meta_net_pay_layout():
                 assert note["top"] > amount_label["top"]
                 assert abs(note["top"] - disclaimer["top"]) < 2
                 assert disclaimer["x0"] > note["x1"]
+            elif company_name == "Acknowledger First Pvt Ltd":
+                payslip_title = next(word for word in words if word["text"] == "PAYSLIP")
+                month_label = next(word for word in words if word["text"] == "For")
+                green_band = min(page.curves, key=lambda curve: curve["top"])
+                blue_band = min(
+                    (
+                        rect for rect in page.rects
+                        if rect["x0"] == 0 and rect["x1"] >= page.width - 1
+                    ),
+                    key=lambda rect: rect["top"],
+                )
+                assert (
+                    green_band["top"]
+                    <= payslip_title["top"]
+                    < payslip_title["bottom"]
+                    <= green_band["bottom"]
+                )
+                assert green_band["top"] < blue_band["top"] < month_label["top"]
 
 
 def test_vkalpa_header_uses_supplied_artwork_with_dynamic_pay_period():
@@ -152,7 +187,12 @@ def test_existing_generated_vkalpa_pdf_is_refreshed(tmp_path):
                 total_deductions=0,
                 net_pay=0,
                 pdf_path=old_pdf_key,
-                template_snapshot=default_company_template("Vkalpa Innovations"),
+                template_snapshot={
+                    **default_company_template("Vkalpa Innovations"),
+                    "_reference_pdf_render_version": "net-pay-and-font-v2",
+                    "_employer_pf_display_version": "percentage-v1",
+                    "_pdf_renderer_version": "header-v2",
+                },
             )
             db.session.add(payslip)
             db.session.commit()
@@ -174,7 +214,8 @@ def test_existing_generated_vkalpa_pdf_is_refreshed(tmp_path):
             assert response.status_code == 200
             assert response.data.startswith(b"%PDF")
             assert refreshed.pdf_path != old_pdf_key
-            assert refreshed.template_snapshot.get("_reference_pdf_render_version")
+            assert refreshed.template_snapshot.get("_reference_pdf_render_version") == "reference-pdf-v4"
+            assert refreshed.template_snapshot.get("_employer_pf_display_version") == "amount-and-percentage-v2"
             assert refreshed.template_snapshot.get("_pdf_renderer_version")
             with pdfplumber.open(io.BytesIO(response.data)) as document:
                 page = document.pages[0]

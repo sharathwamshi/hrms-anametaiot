@@ -112,6 +112,11 @@ placeholders can be configured with `ANA_META_IOT_ADDRESS`, `ACKNOWLEDGER_FIRST_
 and `VKALPA_INNOVATIONS_ADDRESS`. Template arrears are limited to one selected employee and
 payroll month. The application does not run these migrations automatically.
 
+For employee self-service location, apply
+`backend/migration_employee_profile_details.sql` before deploying the updated application.
+The existing `migration_payslip_management.sql` adds the PAN, bank account name/number,
+and employment category columns used by employee profiles and onboarding.
+
 ## 2. Backend (Flask API)
 
 ```bash

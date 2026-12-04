@@ -120,10 +120,10 @@ def test_payslip_edit_data_includes_configured_component_percentages():
                 net_pay=preview["net_pay"],
             )
             with pdfplumber.open(pdf) as document:
-                text = document.pages[0].extract_text() or ""
+                text = " ".join((document.pages[0].extract_text() or "").split())
             assert "Employer PF" in text
             assert "10%" in text and "of Basic" in text
-            assert "3,666.67" not in text
+            assert "3,666.67" in text
         finally:
             db.session.remove()
             db.drop_all()

@@ -74,6 +74,26 @@ with app.app_context():
     check("employee updates permitted personal fields", response.status_code == 200)
     check("updated profile fields persisted", response.get_json()["profile"]["date_of_birth"] == "1994-06-15")
     response = client.patch(
+        "/api/profile/me",
+        headers=employee_headers,
+        json={
+            "location": "Bengaluru",
+            "pan": "abcde1234f",
+            "bank_account_name": "Employee Name",
+            "bank_account_number": "001234567890",
+        },
+    )
+    check("employee can save location, PAN and bank details", response.status_code == 200)
+    profile = response.get_json()["profile"]
+    check("PAN is normalized and profile fields persist", profile["pan"] == "ABCDE1234F" and profile["location"] == "Bengaluru")
+    check("bank account fields persist as strings", profile["bank_account_name"] == "Employee Name" and profile["bank_account_number"] == "001234567890")
+    response = client.patch(
+        "/api/profile/me",
+        headers=employee_headers,
+        json={"pan": "not-a-pan"},
+    )
+    check("invalid PAN is rejected", response.status_code == 400)
+    response = client.patch(
         f"/api/employees/{employee.id}/profile",
         headers=manager_headers,
         json={"phone": "+1 555 0101"},
@@ -154,6 +174,7 @@ with app.app_context():
     check("HR UAN validation requires 12 digits", response.status_code == 400)
     response = client.get(f"/api/employees/{employee.id}", headers=employee_headers)
     check("UAN is not exposed in general employee serialization", "uan" not in response.get_json())
+    check("bank and PAN details are not exposed in general employee serialization", not {"bank_account_name", "bank_account_number", "pan", "location"}.intersection(response.get_json()))
 
     pdf_content = b"%PDF-1.4\n% employee document\n"
     response = client.post(

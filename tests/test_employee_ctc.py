@@ -178,11 +178,51 @@ class EmployeeCtcTests(unittest.TestCase):
                     403,
                 )
 
+    def test_manager_can_create_and_update_employment_type_and_manual_shift(self):
+        response = self.create_employee(
+            "manager",
+            employee_code="MANUAL1",
+            email="manual1@test.com",
+            employee_category="part_time",
+            work_shift="10:00-19:00",
+        )
+        self.assertEqual(response.status_code, 201)
+        employee_id = response.get_json()["id"]
+        employee = db.session.get(User, employee_id)
+        self.assertEqual(employee.employee_category, "part_time")
+        self.assertEqual(employee.work_shift, "10:00-19:00")
+        self.assertEqual(response.get_json()["employee_category"], "part_time")
+
+        updated = self.client.put(
+            f"/api/employees/{employee_id}",
+            headers=self.headers["manager"],
+            json={"employee_category": "internship", "work_shift": "11:30-20:30"},
+        )
+        self.assertEqual(updated.status_code, 200)
+        self.assertEqual(updated.get_json()["employee_category"], "internship")
+        self.assertEqual(updated.get_json()["work_shift"], "11:30-20:30")
+
+        for invalid_shift in ("7:00-16:00", "10:00-10:00", "invalid"):
+            with self.subTest(work_shift=invalid_shift):
+                rejected = self.create_employee(
+                    employee_code=f"BAD-{invalid_shift}",
+                    email=f"bad-{invalid_shift}@test.com",
+                    work_shift=invalid_shift,
+                )
+                self.assertEqual(rejected.status_code, 400)
+
+        invalid_category = self.create_employee(
+            employee_code="BAD-CATEGORY",
+            email="bad-category@test.com",
+            employee_category="temporary",
+        )
+        self.assertEqual(invalid_category.status_code, 400)
+
     def test_employee_creation_rejects_unsupported_shift(self):
         response = self.create_employee(
             employee_code="BADSHIFT",
             email="badshift@test.com",
-            work_shift="07:00-16:00",
+            work_shift="7:00-16:00",
         )
         self.assertEqual(response.status_code, 400)
         self.assertIsNone(User.query.filter_by(employee_code="BADSHIFT").first())
