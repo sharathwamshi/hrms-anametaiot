@@ -24,8 +24,17 @@ test("all authorized roles see one Payslips navigation item", () => {
   }
 });
 
-test("Finance & Accounts and Operations can access payroll management", () => {
-  assert.deepEqual(PAYROLL_MANAGEMENT_ROLES, [ROLES.FINANCE_ACCOUNTS, ROLES.OPERATIONS]);
+test("Finance & Accounts, Operations and Super Admin can access payroll management", () => {
+  assert.deepEqual(PAYROLL_MANAGEMENT_ROLES, [ROLES.FINANCE_ACCOUNTS, ROLES.OPERATIONS, ROLES.SUPER_ADMIN]);
+});
+
+test("Super Admin sees every module plus the Admin Console", () => {
+  const items = NAV_BY_ROLE[ROLES.SUPER_ADMIN];
+  for (const key of ["admin", "payslips", "recruitment", "allCandidates", "recruiters", "vendors", "allPlacements",
+    "employees", "attendance", "leave", "announcements", "resignation", "assets", "insurance", "profile"]) {
+    assert.ok(items.includes(key), `Super Admin should see ${key}`);
+  }
+  assert.equal(NAV_ITEMS.admin.path, "/admin");
 });
 
 test("Finance & Accounts can open the employee directory to manage employee CTC", () => {

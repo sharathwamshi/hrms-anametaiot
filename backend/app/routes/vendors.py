@@ -1281,7 +1281,13 @@ def reject_invoice(invoice_id):
 def mark_invoice_paid(invoice_id):
     invoice = VendorInvoice.query.get_or_404(invoice_id)
     if invoice.status != "approved":
-        return jsonify({"message": "Only an approved invoice can be marked paid."}), 400
+        # Super Admin: "Approve & mark paid" in one step.
+        if get_jwt().get("role") == "super_admin" and invoice.status in ("draft", "pending_approval"):
+            invoice.approved_by = int(get_jwt_identity())
+            invoice.approved_at = datetime.utcnow()
+            invoice.approval_comment = invoice.approval_comment or "Approved & marked paid by Super Admin"
+        else:
+            return jsonify({"message": "Only an approved invoice can be marked paid."}), 400
     invoice.status = "paid"
     invoice.paid_at = datetime.utcnow()
     db.session.commit()

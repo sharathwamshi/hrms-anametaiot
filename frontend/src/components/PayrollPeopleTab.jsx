@@ -3,6 +3,7 @@ import ExportButton from "../components/ExportButton";
 import client from "../api/client";
 import Loader from "../components/Loader";
 import { ROLES, ROLE_LABELS } from "../config/roles";
+import SmartTable from "./SmartTable";
 
 const money = (n) => `₹${Number(n || 0).toLocaleString("en-IN")}`;
 const inputStyle = { border: "1px solid var(--color-border)", borderRadius: 6, padding: "8px 10px" };
@@ -44,7 +45,7 @@ export default function PayrollPeopleTab({ month, year, version, onSetStructure,
         <h3>People &amp; Payroll</h3>
         <span style={{ display: "flex", gap: 10, alignItems: "center" }}>
           <span className="muted" style={{ fontSize: 12 }}>{data.people.length} shown · {s.total_active} active in total</span>
-          <ExportButton filename="People_and_Payroll" />
+          
         </span>
       </div>
 
@@ -71,7 +72,7 @@ export default function PayrollPeopleTab({ month, year, version, onSetStructure,
       </div>
 
       <div className="table-wrap">
-        <table className="data-table">
+        <SmartTable className="data-table">
           <thead>
             <tr><th>Person</th><th>Role</th><th>Department</th><th>Manager</th><th>Monthly Gross</th><th>Net</th><th>This Month</th><th></th></tr>
           </thead>
@@ -98,7 +99,7 @@ export default function PayrollPeopleTab({ month, year, version, onSetStructure,
               );
             })}
           </tbody>
-        </table>
+        </SmartTable>
       </div>
     </div>
   );

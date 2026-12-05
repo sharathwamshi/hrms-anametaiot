@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useState } from "react";
 import client from "../api/client";
 import Loader from "./Loader";
+import SmartTable from "./SmartTable";
 
 const formatCtc = (value) => (
   value == null
@@ -118,7 +119,7 @@ export default function PayrollCtcModal({ onClose, managerScope = false }) {
           <p className="muted">{people.length ? "No employees match your search." : "No active employees found."}</p>
         ) : (
           <div className="table-wrap">
-            <table className="data-table">
+            <SmartTable className="data-table" plain>
               <thead>
                 <tr><th>Employee</th><th>Annual CTC</th><th>Actions</th></tr>
               </thead>
@@ -180,7 +181,7 @@ export default function PayrollCtcModal({ onClose, managerScope = false }) {
                   </tr>
                 ))}
               </tbody>
-            </table>
+            </SmartTable>
           </div>
         )}
       </div>

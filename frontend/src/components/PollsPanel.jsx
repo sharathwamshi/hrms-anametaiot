@@ -9,6 +9,7 @@ import {
 import client from "../api/client";
 import Loader from "./Loader";
 import { isoToIstInput, istInputToIso } from "../utils/officialAnnouncements.js";
+import SmartTable from "./SmartTable";
 
 const CHART_COLORS = ["#ff7a00", "#14b87a", "#8b5cf6", "#1683d8", "#e5484d"];
 
@@ -389,7 +390,7 @@ export default function PollsPanel({ mode }) {
             </select>
           </div>
           <div className="poll-table-wrap">
-            <table className="poll-table">
+            <SmartTable className="poll-table" paginate={false} searchable={false} exportName="Polls">
               <thead><tr><th>Title</th><th>Status</th><th>Start Date</th><th>End Date</th><th>Actions</th></tr></thead>
               <tbody>
                 {polls.map((poll) => (
@@ -412,7 +413,7 @@ export default function PollsPanel({ mode }) {
                 ))}
                 {!polls.length && <tr><td colSpan="5" className="muted">No polls match these filters.</td></tr>}
               </tbody>
-            </table>
+            </SmartTable>
           </div>
           <div className="poll-pagination">
             <span>{pageData.total} poll records</span>
@@ -506,7 +507,7 @@ export default function PollsPanel({ mode }) {
                 <button type="button" className="btn btn-outline btn-sm" onClick={loadResponses}>Filter</button>
               </div>
               <div className="poll-table-wrap">
-                <table className="poll-table">
+                <SmartTable className="poll-table" paginate={false} searchable={false} exportName="Poll_Responses">
                   <thead><tr><th>Employee ID</th><th>Employee Name</th><th>Department</th><th>Selected Option</th><th>Comment</th><th>Voting Date and Time</th></tr></thead>
                   <tbody>
                     {responses.map((response, index) => (
@@ -517,7 +518,7 @@ export default function PollsPanel({ mode }) {
                     ))}
                     {!responses.length && <tr><td colSpan="6" className="muted">No responses match these filters.</td></tr>}
                   </tbody>
-                </table>
+                </SmartTable>
               </div>
             </section>
           )}

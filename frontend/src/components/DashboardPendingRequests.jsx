@@ -2,6 +2,7 @@ import { useCallback, useEffect, useState } from "react";
 import { Link } from "react-router-dom";
 import client from "../api/client";
 import Loader from "./Loader";
+import SmartTable from "./SmartTable";
 
 export default function DashboardPendingRequests() {
   const [requests, setRequests] = useState([]);
@@ -114,7 +115,7 @@ export default function DashboardPendingRequests() {
         <div className="muted" style={{ fontSize: 13 }}>There are no pending requests in your approval scope.</div>
       ) : (
         <div className="table-wrap dashboard-pending-table-wrap">
-          <table className="data-table dashboard-pending-table">
+          <SmartTable className="data-table dashboard-pending-table">
             <colgroup>
               <col className="dashboard-pending-col-employee" />
               <col className="dashboard-pending-col-request" />
@@ -147,7 +148,7 @@ export default function DashboardPendingRequests() {
                 );
               })}
             </tbody>
-          </table>
+          </SmartTable>
         </div>
       )}
       <div className="dashboard-request-footer">

@@ -9,6 +9,7 @@ from werkzeug.utils import secure_filename
 
 from app.extensions import db
 from app.models import InsuranceDocument, InsurancePolicy, InsuranceReminder, InsuranceTypeSettings, User
+from app.models.insurance import INSURANCE_TYPES
 from app.roles import INSURANCE_MANAGEMENT_ROLES, SUPER_ADMIN
 from app.utils.push import send_push
 from app.utils.security import roles_required

@@ -7,6 +7,7 @@ import PayslipDetailModal from "./PayslipDetailModal";
 import PayslipManagement from "./PayslipManagement";
 import { PAYROLL_COMPANIES, PAYROLL_COMPANY_LABELS } from "../config/companies";
 import { partitionEmployeesByExistingPayslip } from "../utils/salaryStructure";
+import SmartTable from "./SmartTable";
 
 const MONTHS = [
   "January", "February", "March", "April", "May", "June",
@@ -902,7 +903,7 @@ export default function SalaryStructuresWorkspace({
               <div className="salary-structure-sections">
                 <section className="salary-structure-section">
                   <h3>Earnings</h3>
-                  <table className="data-table salary-structure-table">
+                  <SmartTable className="data-table salary-structure-table" plain exportable={false}>
                     <thead><tr><th>Component</th><th>Input</th><th>MTD</th><th>YTD</th></tr></thead>
                     <tbody>
                       {EARNINGS_FIELDS.map((item) => (
@@ -927,12 +928,12 @@ export default function SalaryStructuresWorkspace({
                         </tr>
                       ))}
                     </tbody>
-                  </table>
+                  </SmartTable>
                 </section>
 
                 <section className="salary-structure-section">
                   <h3>Deductions</h3>
-                  <table className="data-table salary-structure-table">
+                  <SmartTable className="data-table salary-structure-table" plain exportable={false}>
                     <thead><tr><th>Component</th><th>Input</th><th>MTD</th><th>YTD</th></tr></thead>
                     <tbody>
                       {DEDUCTION_FIELDS.map((item) => (
@@ -1005,7 +1006,7 @@ export default function SalaryStructuresWorkspace({
                         </tr>
                       ))}
                     </tbody>
-                  </table>
+                  </SmartTable>
                 </section>
               </div>
 
@@ -1271,7 +1272,7 @@ export default function SalaryStructuresWorkspace({
               </div>
             ) : (
               <div className="table-wrap salary-saved-structures-wrap">
-                <table className="data-table salary-saved-structures-table">
+                <SmartTable className="data-table salary-saved-structures-table">
                   <thead>
                     <tr>
                       <th>Template</th>
@@ -1446,7 +1447,7 @@ export default function SalaryStructuresWorkspace({
                       );
                     })}
                   </tbody>
-                </table>
+                </SmartTable>
               </div>
             )}
           </section>

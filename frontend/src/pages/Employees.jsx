@@ -10,6 +10,7 @@ import { DESIGNATION_OPTIONS } from "../config/employeeOptions";
 import EmployeeDetailModal from "../components/EmployeeDetailModal";
 import ManagerSelector from "../components/ManagerSelector";
 import { PAYROLL_COMPANIES } from "../config/companies";
+import SmartTable from "../components/SmartTable";
 
 const emptyForm = {
   employee_code: "", full_name: "", email: "", password: "", role: ROLES.EMPLOYEE,
@@ -262,7 +263,7 @@ export default function Employees() {
             </div>
           )}
           <div className="employees-directory-actions">
-            <ExportButton filename={showRemoved ? "Removed_Employees" : "Employees"} title="Employees" />
+            
             {canOnboard && (
               <button className={`btn btn-sm ${showRemoved ? "btn-primary" : "btn-outline"}`} onClick={toggleRemoved}>
                 {showRemoved ? "← Back to active" : isManager ? "Removed from my team" : "Removed employees"}
@@ -282,7 +283,7 @@ export default function Employees() {
           <Loader />
         ) : (
           <div className={`table-wrap${showRemoved ? "" : " employees-directory-table-wrap"}`}>
-            <table className={`data-table${showRemoved ? "" : " employees-directory-table"}`}>
+            <SmartTable className={`data-table${showRemoved ? "" : " employees-directory-table"}`} searchable={false} exportName={showRemoved ? "Removed_Employees" : "Employees"}>
               {!showRemoved && (
                 <colgroup>
                   <col className="employees-col-code" />
@@ -306,7 +307,7 @@ export default function Employees() {
                 {employees.length === 0 && (
                   <tr className="empty-row"><td colSpan={showRemoved ? 7 : 8}>{showRemoved ? "No removed employees." : "No employees found."}</td></tr>
                 )}
-                {pageEmployees.map((emp) => (
+                {sortedEmployees.map((emp) => (
                   <tr key={emp.id} onClick={() => setSelectedEmployeeId(emp.id)} style={{ cursor: "pointer" }}>
                     <td>{emp.employee_code}</td>
                     <td>{emp.full_name}</td>
@@ -330,21 +331,7 @@ export default function Employees() {
                   </tr>
                 ))}
               </tbody>
-            </table>
-          </div>
-        )}
-        {!loading && (
-          <div className="table-pagination">
-            <span>{sortedEmployees.length ? `Showing ${employeePageSize === 0 ? 1 : (employeePage - 1) * employeePageSize + 1}–${employeePageSize === 0 ? sortedEmployees.length : Math.min(employeePage * employeePageSize, sortedEmployees.length)} of ${sortedEmployees.length}` : "0 employees"}</span>
-            <label>Rows per page
-              <select value={employeePageSize} onChange={(event) => { setEmployeePageSize(Number(event.target.value)); setEmployeePage(1); }}>
-                {[10, 25, 50].map((size) => <option key={size} value={size}>{size}</option>)}
-                <option value={0}>Show All</option>
-              </select>
-            </label>
-            <button type="button" className="btn btn-sm btn-outline" disabled={employeePage <= 1 || employeePageSize === 0} onClick={() => setEmployeePage((page) => page - 1)}>Previous</button>
-            <span>Page {employeePageSize === 0 ? 1 : Math.min(employeePage, employeePageCount)} of {employeePageCount}</span>
-            <button type="button" className="btn btn-sm btn-outline" disabled={employeePage >= employeePageCount || employeePageSize === 0} onClick={() => setEmployeePage((page) => page + 1)}>Next</button>
+            </SmartTable>
           </div>
         )}
       </div>
@@ -395,7 +382,7 @@ export default function Employees() {
             </p>
           ) : (
             <div className="table-wrap">
-              <table className="data-table">
+              <SmartTable className="data-table">
                 <thead><tr><th>Employee</th><th>Code</th><th>Department</th><th>Request date</th><th>Manager</th><th></th></tr></thead>
                 <tbody>
                   {resignationRequests.map((employee) => (
@@ -409,7 +396,7 @@ export default function Employees() {
                     </tr>
                   ))}
                 </tbody>
-              </table>
+              </SmartTable>
             </div>
           )}
         </div>

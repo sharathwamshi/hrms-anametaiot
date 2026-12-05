@@ -8,6 +8,7 @@ import CandidateDetailModal from "../components/CandidateDetailModal";
 import { parseUtc } from "../utils/datetime";
 import { downloadFile } from "../utils/download";
 import { fetchRecruiterOptions } from "../utils/recruiters";
+import SmartTable from "../components/SmartTable";
 
 export default function AllCandidates() {
   const [candidates, setCandidates] = useState([]);
@@ -69,7 +70,7 @@ export default function AllCandidates() {
           <h3>All Candidates</h3>
           <div style={{ display: "flex", gap: 8, alignItems: "center" }}>
             <span className="muted" style={{ fontSize: 12 }}>{candidates.length} result(s)</span>
-            <ExportButton filename="All_Candidates" />
+            
             <button className="btn btn-sm btn-outline" onClick={exportCsv}>Download CSV</button>
           </div>
         </div>
@@ -120,7 +121,7 @@ export default function AllCandidates() {
 
         {loading ? <Loader /> : (
           <div className="table-wrap">
-            <table className="data-table">
+            <SmartTable className="data-table">
               <thead>
                 <tr>
                   <th>Candidate</th><th>Job</th><th>Recruiter</th><th>Contact</th><th>Location</th>
@@ -161,7 +162,7 @@ export default function AllCandidates() {
                   </tr>
                 ))}
               </tbody>
-            </table>
+            </SmartTable>
           </div>
         )}
 

@@ -11,6 +11,8 @@ export default function Login() {
   const [showPassword, setShowPassword] = useState(false);
   const [error, setError] = useState("");
   const [submitting, setSubmitting] = useState(false);
+  const [needsOtp, setNeedsOtp] = useState(false);
+  const [otp, setOtp] = useState("");
 
   if (user) return <Navigate to="/" replace />;
 
@@ -19,10 +21,17 @@ export default function Login() {
     setError("");
     setSubmitting(true);
     try {
-      await login(email, password);
+      await login(email, password, needsOtp ? otp : undefined);
       navigate("/");
     } catch (err) {
-      setError(err?.response?.data?.message || "Unable to sign in. Please try again.");
+      if (err?.response?.data?.totp_required) {
+        // Password was right; the account has two-factor sign-in on.
+        if (needsOtp) setError(err.response.data.message);
+        setNeedsOtp(true);
+        setOtp("");
+      } else {
+        setError(err?.response?.data?.message || "Unable to sign in. Please try again.");
+      }
     } finally {
       setSubmitting(false);
     }
@@ -49,6 +58,23 @@ export default function Login() {
           {error && <div className="login-error">{error}</div>}
 
           <form onSubmit={handleSubmit}>
+            {needsOtp && (
+              <div className="form-field">
+                <label htmlFor="login-otp">Authenticator code</label>
+                <input
+                  id="login-otp"
+                  inputMode="numeric"
+                  autoComplete="one-time-code"
+                  autoFocus
+                  required
+                  maxLength={6}
+                  value={otp}
+                  onChange={(e) => setOtp(e.target.value.replace(/\D/g, ""))}
+                  placeholder="6-digit code"
+                />
+                <small className="muted">Open your authenticator app and enter the current code.</small>
+              </div>
+            )}
             <div className="form-field">
               <label>Work email</label>
               <input

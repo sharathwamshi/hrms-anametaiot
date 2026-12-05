@@ -86,6 +86,15 @@ class User(db.Model):
     self_verify_granted_by = db.Column(db.Integer, db.ForeignKey("users.id"), nullable=True)
     revalidation_interval_days = db.Column(db.Integer, default=60)  # set by the recruiter's Manager
 
+    # --- Account security (Super Admin console) ---
+    # Bumped to revoke every token issued before (role change, force sign-out, reset).
+    token_version = db.Column(db.Integer, nullable=False, default=0, server_default=db.text("0"))
+    last_login_at = db.Column(db.DateTime, nullable=True)
+    failed_login_count = db.Column(db.Integer, nullable=False, default=0, server_default=db.text("0"))
+    locked_until = db.Column(db.DateTime, nullable=True)
+    totp_secret = db.Column(db.String(64), nullable=True)
+    totp_enabled = db.Column(db.Boolean, nullable=False, default=False, server_default=db.text("0"))
+
     created_at = db.Column(db.DateTime, default=datetime.utcnow)
     updated_at = db.Column(db.DateTime, default=datetime.utcnow, onupdate=datetime.utcnow)
 

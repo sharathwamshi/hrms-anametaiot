@@ -6,6 +6,7 @@ import Badge from "../components/Badge";
 import Loader from "../components/Loader";
 import StatCard from "../components/StatCard";
 import { downloadFile } from "../utils/download";
+import SmartTable from "../components/SmartTable";
 
 const money = (n) => `₹${Number(n || 0).toLocaleString("en-IN")}`;
 const inputStyle = { border: "1px solid var(--color-border)", borderRadius: 6, padding: "8px 10px" };
@@ -59,7 +60,7 @@ function RecruiterDrillDown({ recruiter, onClose }) {
         {tab === "candidates" ? (
           candidates === null ? <Loader /> : (
             <div className="table-wrap">
-              <table className="data-table">
+              <SmartTable className="data-table">
                 <thead><tr><th>Candidate</th><th>Job</th><th>Stage</th></tr></thead>
                 <tbody>
                   {candidates.length === 0 && <tr className="empty-row"><td colSpan={3}>No candidates added by this recruiter.</td></tr>}
@@ -74,13 +75,13 @@ function RecruiterDrillDown({ recruiter, onClose }) {
                     </tr>
                   ))}
                 </tbody>
-              </table>
+              </SmartTable>
             </div>
           )
         ) : (
           placements === null ? <Loader /> : (
             <div className="table-wrap">
-              <table className="data-table">
+              <SmartTable className="data-table">
                 <thead><tr><th>Candidate</th><th>Vendor</th><th>Type</th><th>Billing</th><th>CTC</th><th>Status</th></tr></thead>
                 <tbody>
                   {placements.length === 0 && <tr className="empty-row"><td colSpan={6}>No placements credited to this recruiter.</td></tr>}
@@ -95,7 +96,7 @@ function RecruiterDrillDown({ recruiter, onClose }) {
                     </tr>
                   ))}
                 </tbody>
-              </table>
+              </SmartTable>
             </div>
           )
         )}
@@ -153,7 +154,7 @@ export default function Recruiters() {
               <h3>In-house Recruiters</h3>
               <div style={{ display: "flex", gap: 8, alignItems: "center" }}>
                 <span className="muted" style={{ fontSize: 12 }}>{rows.length} result(s)</span>
-                <ExportButton filename="In_house_Recruiters" />
+                
                 <button className="btn btn-sm btn-outline" onClick={() => downloadFile("/recruitment/recruiters/export", "recruiters_export.csv")}>
                   Download CSV
                 </button>
@@ -178,7 +179,7 @@ export default function Recruiters() {
             </div>
 
             <div className="table-wrap">
-              <table className="data-table">
+              <SmartTable className="data-table">
                 <thead>
                   <tr>
                     <th>Recruiter</th><th>Manager</th><th>Payroll</th><th>Candidates</th><th>Hired</th>
@@ -209,7 +210,7 @@ export default function Recruiters() {
                     </tr>
                   ))}
                 </tbody>
-              </table>
+              </SmartTable>
             </div>
           </div>
         </>

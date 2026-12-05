@@ -7,6 +7,7 @@ import Loader from "./Loader";
 import PayslipDetailModal from "./PayslipDetailModal";
 import { numberToWordsInr } from "../utils/numberToWords";
 import { PAYROLL_COMPANIES, PAYROLL_COMPANY_LABELS } from "../config/companies";
+import SmartTable from "./SmartTable";
 
 const MONTHS = ["January", "February", "March", "April", "May", "June", "July", "August", "September", "October", "November", "December"];
 const EMPLOYEE_CATEGORIES = [
@@ -1375,7 +1376,7 @@ export default function PayslipManagement({
             </div>}
             {loading ? <Loader /> : (
               <div className="table-wrap">
-                <table className="data-table">
+                <SmartTable className="data-table" paginate={false} searchable={false} exportName="Payslips">
                   <thead>
                     <tr>
                       {!simple && <th>
@@ -1486,7 +1487,7 @@ export default function PayslipManagement({
                       );
                     })}
                   </tbody>
-                </table>
+                </SmartTable>
               </div>
             )}
           </section>
@@ -1586,7 +1587,7 @@ export default function PayslipManagement({
               <button className="btn btn-sm btn-outline" onClick={() => setRevisionHistory(null)}>Close</button>
             </div>
             <div className="table-wrap">
-              <table className="data-table">
+              <SmartTable className="data-table" plain exportName="Payslip_Revisions">
                 <thead><tr><th>Revision</th><th>Action</th><th>Created</th><th>Gross</th><th>Deductions</th><th>Net Pay</th><th>PDF</th></tr></thead>
                 <tbody>
                   {revisionHistory.revisions.map((revision) => (
@@ -1606,7 +1607,7 @@ export default function PayslipManagement({
                   ))}
                   {revisionHistory.revisions.length === 0 && <tr className="empty-row"><td colSpan={7}>No revisions recorded.</td></tr>}
                 </tbody>
-              </table>
+              </SmartTable>
             </div>
           </div>
         </div>

@@ -7,6 +7,7 @@ import Loader from "../components/Loader";
 import { downloadFile } from "../utils/download";
 import { parseUtc } from "../utils/datetime";
 import { fetchRecruiterOptions } from "../utils/recruiters";
+import SmartTable from "../components/SmartTable";
 
 export default function AllPlacements() {
   const [placements, setPlacements] = useState([]);
@@ -64,7 +65,7 @@ export default function AllPlacements() {
           <h3>All Placements</h3>
           <div style={{ display: "flex", gap: 8, alignItems: "center" }}>
             <span className="muted" style={{ fontSize: 12 }}>{placements.length} result(s)</span>
-            <ExportButton filename="All_Placements" />
+            
             <button className="btn btn-sm btn-outline" onClick={exportCsv}>Download CSV</button>
           </div>
         </div>
@@ -112,7 +113,7 @@ export default function AllPlacements() {
 
         {loading ? <Loader /> : (
           <div className="table-wrap">
-            <table className="data-table">
+            <SmartTable className="data-table">
               <thead>
                 <tr>
                   <th>Candidate</th><th>Vendor</th><th>Role</th><th>Recruiter</th><th>Type</th><th>Billing</th>
@@ -136,7 +137,7 @@ export default function AllPlacements() {
                   </tr>
                 ))}
               </tbody>
-            </table>
+            </SmartTable>
           </div>
         )}
       </div>

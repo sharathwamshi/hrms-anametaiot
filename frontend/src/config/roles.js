@@ -18,7 +18,11 @@ export const ROLES = {
   OPERATIONS: "operations",
 };
 export const ALL_ROLES = Object.values(ROLES);
-export const PAYROLL_MANAGEMENT_ROLES = [ROLES.FINANCE_ACCOUNTS, ROLES.OPERATIONS];
+export const PAYROLL_MANAGEMENT_ROLES = [ROLES.FINANCE_ACCOUNTS, ROLES.OPERATIONS, ROLES.SUPER_ADMIN];
+
+// Super Admin passes every role check in the app (mirrors the backend).
+export const isSuperAdmin = (user) => user?.role === ROLES.SUPER_ADMIN;
+export const hasRole = (user, roles) => isSuperAdmin(user) || roles.includes(user?.role);
 
 export const ROLE_LABELS = {
   [ROLES.SUPER_ADMIN]: "Super Admin",
@@ -42,7 +46,8 @@ export const ROLE_LABELS = {
 // Which nav items each role sees. Every role gets Dashboard + Profile.
 export const NAV_BY_ROLE = {
   [ROLES.SUPER_ADMIN]: [
-    "dashboard", "employees", "attendance", "leave", "announcements", "resignation", "assets", "insurance", "profile",
+    "admin", "dashboard", "employees", "attendance", "leave", "payslips", "recruitment", "allCandidates",
+    "recruiters", "vendors", "allPlacements", "announcements", "resignation", "assets", "insurance", "profile",
   ],
   [ROLES.HR_OPERATIONS]: [
     "dashboard", "employees", "attendance", "leave", "payslips", "recruitment",
@@ -80,6 +85,7 @@ export const NAV_BY_ROLE = {
 };
 
 export const NAV_ITEMS = {
+  admin: { path: "/admin", label: "Admin Console", icon: "\u2699" },
   dashboard: { path: "/", label: "Dashboard", icon: "\u25A6" },
   home: { path: "/", label: "Home", icon: "\u25A6" },
   employees: { path: "/employees", label: "Employees", icon: "\u25A5" },

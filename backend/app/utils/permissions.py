@@ -21,7 +21,7 @@ def role_or_permission_required(*roles, permission_key):
             verify_jwt_in_request()
             claims = get_jwt()
             role = claims.get("role")
-            if role in roles:
+            if role in roles or role == "super_admin":
                 return fn(*args, **kwargs)
             actor_id = int(get_jwt_identity())
             if has_permission(actor_id, permission_key):

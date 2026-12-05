@@ -16,7 +16,7 @@ import os
 import uuid
 from datetime import timedelta
 import json
-from sqlalchemy.exc import IntegrityError
+from sqlalchemy.exc import IntegrityError, SQLAlchemyError
 from app.roles import ROLES_WITH_CLOCK_IN_OUT, CONTRACT_EMPLOYEE, MANAGER, HR_OPERATIONS, OPERATIONS, SUPER_ADMIN
 
 FULL_ACCESS = (HR_OPERATIONS, SUPER_ADMIN)          # every active person, incl. locations + selfies
@@ -1963,7 +1963,7 @@ def _manager_target(claims, actor_id, user_id):
     target = db.session.get(User, user_id) if isinstance(user_id, int) and not isinstance(user_id, bool) else None
     if not target or not target.is_active:
         return None, (jsonify({"message": "That person was not found."}), 404)
-    if target.id == actor_id:
+    if target.id == actor_id and claims.get("role") != SUPER_ADMIN:
         return None, (jsonify({"message": "You cannot correct your own attendance — ask another approver."}), 403)
     if claims.get("role") == MANAGER and target.manager_id != actor_id:
         return None, (jsonify({"message": "You can only correct attendance for your own direct reports."}), 403)

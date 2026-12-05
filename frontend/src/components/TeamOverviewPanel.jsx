@@ -5,6 +5,7 @@ import Loader from "./Loader";
 import { downloadFile } from "../utils/download";
 import { fmtTime, fmtHours, arrivalLabel, localDateStr, placeLabel } from "../utils/attendanceTime";
 import { mapsUrl } from "../utils/geo";
+import SmartTable from "./SmartTable";
 
 function workLocationNames(person) {
   const sessions = person.record?.sessions || [];
@@ -271,7 +272,7 @@ export default function TeamOverviewPanel({ onOpenPerson, refreshKey = 0, timezo
                 <button type="button" className="btn btn-sm btn-outline" onClick={() => setSelectedCategory(null)}>Close</button>
               </div>
               <div className="table-wrap">
-                <table className="data-table">
+                <SmartTable className="data-table" plain exportName="Attendance_Summary">
                   <thead><tr>{activeColumns.map((column) => <th key={column.label}>{column.label}</th>)}</tr></thead>
                   <tbody>
                     {displayedPeople.length === 0 && <tr className="empty-row"><td colSpan={activeColumns.length}>{selectedCategory === "reentries" ? "No re-entry events for the selected date." : "No employees match this category for the selected date."}</td></tr>}
@@ -281,12 +282,12 @@ export default function TeamOverviewPanel({ onOpenPerson, refreshKey = 0, timezo
                       </tr>
                     ))}
                   </tbody>
-                </table>
+                </SmartTable>
               </div>
             </section>
           )}
           <div className="table-wrap">
-            <table className="data-table team-attendance-table">
+            <SmartTable className="data-table team-attendance-table" searchable={false} exportName="Team_Attendance">
               <colgroup>
                 <col className="team-attendance-col-employee" />
                 <col className="team-attendance-col-employee-id" />
@@ -312,7 +313,7 @@ export default function TeamOverviewPanel({ onOpenPerson, refreshKey = 0, timezo
               </thead>
               <tbody>
                 {people.length === 0 && <tr className="empty-row"><td colSpan={10}>No one to show.</td></tr>}
-                {pagePeople.map((p) => {
+                {sortedPeople.map((p) => {
                   const rec = p.record;
                   const loc = p.last_known_location;
                   const place = loc ? placeLabel(loc.within_geofence) : null;
@@ -339,18 +340,7 @@ export default function TeamOverviewPanel({ onOpenPerson, refreshKey = 0, timezo
                   );
                 })}
               </tbody>
-            </table>
-          </div>
-          <div className="table-pagination">
-            <span>{sortedPeople.length ? `Showing ${(page - 1) * pageSize + 1}–${Math.min(page * pageSize, sortedPeople.length)} of ${sortedPeople.length}` : "0 employees"}</span>
-            <label>Rows per page
-              <select value={pageSize} onChange={(event) => { setPageSize(Number(event.target.value)); setPage(1); }}>
-                {[10, 25, 50].map((size) => <option key={size} value={size}>{size}</option>)}
-              </select>
-            </label>
-            <button type="button" className="btn btn-sm btn-outline" disabled={page <= 1} onClick={() => setPage((current) => current - 1)}>Previous</button>
-            <span>Page {Math.min(page, pageCount)} of {pageCount}</span>
-            <button type="button" className="btn btn-sm btn-outline" disabled={page >= pageCount} onClick={() => setPage((current) => current + 1)}>Next</button>
+            </SmartTable>
           </div>
         </>
       )}

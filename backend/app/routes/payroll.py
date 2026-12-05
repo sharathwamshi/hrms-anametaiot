@@ -27,14 +27,14 @@ from app.utils.payslip_templates import default_company_template, EMPLOYEE_CATEG
 from app.utils.push import send_push
 from app.roles import (
     PAYROLL_EDIT_ROLES, PAYROLL_VIEW_ROLES, FINANCE_ACCOUNTS, OPERATIONS, MANAGER,
-    EMPLOYEE, CONTRACT_EMPLOYEE,
+    EMPLOYEE, CONTRACT_EMPLOYEE, SUPER_ADMIN, HR_OPERATIONS,
 )
 
 bp = Blueprint("payroll", __name__, url_prefix="/api/payroll")
 
 COMPANIES = PAYROLL_COMPANIES
-SALARY_STRUCTURE_EDIT_ROLES = (FINANCE_ACCOUNTS, OPERATIONS)
-CTC_EDIT_ROLES = (FINANCE_ACCOUNTS, OPERATIONS, MANAGER)
+SALARY_STRUCTURE_EDIT_ROLES = (FINANCE_ACCOUNTS, OPERATIONS, SUPER_ADMIN)
+CTC_EDIT_ROLES = (FINANCE_ACCOUNTS, OPERATIONS, MANAGER, SUPER_ADMIN)
 SALARY_STRUCTURE_ACTIVITY_ACTIONS = {
     "annual_ctc_updated",
     "employee_salary_override_updated",
@@ -1166,7 +1166,7 @@ def get_structure(user_id):
 def employee_insurance(user_id):
     actor_id = int(get_jwt_identity())
     role = get_jwt().get("role")
-    if actor_id != user_id and role not in (FINANCE_ACCOUNTS, HR_OPERATIONS):
+    if actor_id != user_id and role not in (FINANCE_ACCOUNTS, HR_OPERATIONS, SUPER_ADMIN):
         return jsonify({"message": "You do not have permission to view this insurance information."}), 403
     user = User.query.get_or_404(user_id)
     structure = SalaryStructure.query.filter_by(user_id=user.id).first()
@@ -1682,12 +1682,14 @@ def payroll_people():
 @bp.get("/manager/people")
 @jwt_required()
 def manager_payroll_people():
-    if get_jwt().get("role") != MANAGER:
+    if get_jwt().get("role") not in (MANAGER, SUPER_ADMIN):
         return jsonify({"message": "Only managers can access this employee list."}), 403
     actor_id = int(get_jwt_identity())
     people = []
-    for user in User.query.filter_by(manager_id=actor_id, is_active=True) \
-            .order_by(User.full_name.asc()).all():
+    people_query = User.query.filter_by(is_active=True)
+    if get_jwt().get("role") != SUPER_ADMIN:  # Super Admin sees the whole organisation
+        people_query = people_query.filter_by(manager_id=actor_id)
+    for user in people_query.order_by(User.full_name.asc()).all():
         structure = SalaryStructure.query.filter_by(user_id=user.id).first()
         people.append({
             "id": user.id,
@@ -1708,7 +1710,7 @@ def manager_payroll_people():
 @bp.get("/manager/templates")
 @jwt_required()
 def manager_salary_templates():
-    if get_jwt().get("role") != MANAGER:
+    if get_jwt().get("role") not in (MANAGER, SUPER_ADMIN):
         return jsonify({"message": "Only managers can access their team's salary templates."}), 403
     actor_id = int(get_jwt_identity())
     rows = SalaryTemplate.query.join(
@@ -1718,7 +1720,7 @@ def manager_salary_templates():
         User,
         User.id == SalaryStructure.user_id,
     ).filter(
-        User.manager_id == actor_id,
+        (User.manager_id == actor_id) if get_jwt().get("role") != SUPER_ADMIN else db.true(),
         User.is_active.is_(True),
     ).distinct().order_by(
         SalaryTemplate.company_name,
@@ -1738,11 +1740,11 @@ def manager_salary_templates():
 @bp.get("/manager/payslips")
 @jwt_required()
 def manager_team_payslips():
-    if get_jwt().get("role") != MANAGER:
+    if get_jwt().get("role") not in (MANAGER, SUPER_ADMIN):
         return jsonify({"message": "Only managers can access their team's payslips."}), 403
     actor_id = int(get_jwt_identity())
     query = Payslip.query.join(User, Payslip.user_id == User.id).filter(
-        User.manager_id == actor_id,
+        (User.manager_id == actor_id) if get_jwt().get("role") != SUPER_ADMIN else db.true(),
         User.is_active.is_(True),
     )
     month = request.args.get("month", type=int)
@@ -2250,12 +2252,13 @@ def update_payslip(payslip_id):
 @bp.put("/manager/payslips/<int:payslip_id>/lop")
 @jwt_required()
 def manager_update_payslip_lop(payslip_id):
-    if get_jwt().get("role") != MANAGER:
+    is_super_admin = get_jwt().get("role") == SUPER_ADMIN
+    if get_jwt().get("role") != MANAGER and not is_super_admin:
         return jsonify({"message": "Only managers can update their team's LOP days."}), 403
     payslip = Payslip.query.get_or_404(payslip_id)
     actor_id = int(get_jwt_identity())
     employee = db.session.get(User, payslip.user_id)
-    if not employee or employee.manager_id != actor_id or not employee.is_active:
+    if not employee or (employee.manager_id != actor_id and not is_super_admin) or not employee.is_active:
         return jsonify({"message": "Managers can only edit payslips for their active direct reports."}), 403
     if payslip.pdf_is_uploaded:
         return jsonify({"message": "Remove the uploaded PDF before editing this payslip."}), 409

@@ -11,6 +11,7 @@ from app.utils.compensation import normalize_annual_ctc
 from app.utils.companies import PAYROLL_COMPANIES
 from app.utils.payslip_templates import EMPLOYEE_CATEGORIES
 from app.utils.security import roles_required
+from app.utils.audit import audit
 from app.roles import (
     ADMIN_ROLES,
     ALL_ROLES,
@@ -65,6 +66,31 @@ def _validate_work_shift_buffer(value, shift, default=15):
     return value, None
 
 
+def _active_super_admin_count(exclude_id=None):
+    query = User.query.filter(User.role == SUPER_ADMIN, User.is_active.is_(True))
+    if exclude_id is not None:
+        query = query.filter(User.id != exclude_id)
+    return query.count()
+
+
+def super_admin_role_guard(user, new_role, actor_id):
+    """Safety rules around the Super Admin role. Returns an error response or None.
+    - nobody can take away their own Super Admin role;
+    - the last active Super Admin can never be demoted;
+    - at most `super_admin_max` (Admin Console setting) active Super Admins."""
+    from app.utils.org_settings import get_setting
+    if user.role == SUPER_ADMIN and new_role != SUPER_ADMIN:
+        if user.id == actor_id:
+            return jsonify({"message": "You can't remove your own Super Admin role. Ask another Super Admin."}), 400
+        if _active_super_admin_count(exclude_id=user.id) == 0:
+            return jsonify({"message": "This is the last active Super Admin. Make someone else Super Admin first."}), 409
+    if new_role == SUPER_ADMIN and user.role != SUPER_ADMIN:
+        limit = int(get_setting("super_admin_max"))
+        if _active_super_admin_count() >= limit:
+            return jsonify({"message": f"The organisation already has the maximum of {limit} Super Admins (Admin Console > Settings)."}), 409
+    return None
+
+
 def _remove_user(user, actor_id, actor_role, reason):
     """Removes (deactivates) a person, with the same safeguards wherever it's triggered.
     Returns an error response, or None on success (caller commits).
@@ -75,6 +101,8 @@ def _remove_user(user, actor_id, actor_role, reason):
         return jsonify({"message": "You can't remove your own account."}), 400
     if user.role == SUPER_ADMIN and actor_role != SUPER_ADMIN:
         return jsonify({"message": "Only a Super Admin can remove a Super Admin."}), 403
+    if user.role == SUPER_ADMIN and user.is_active and _active_super_admin_count(exclude_id=user.id) == 0:
+        return jsonify({"message": "This is the last active Super Admin and can't be removed."}), 409
     if actor_role == MANAGER:
         if user.manager_id != actor_id:
             return jsonify({"message": "You can only remove your own direct reports."}), 403
@@ -331,6 +359,11 @@ def create_employee():
         return jsonify({"message": "Invalid role."}), 400
     if payload["role"] == SUPER_ADMIN and claims.get("role") != SUPER_ADMIN:
         return jsonify({"message": "Only a Super Admin can create another Super Admin."}), 403
+    if payload["role"] == SUPER_ADMIN:
+        from app.utils.org_settings import get_setting
+        limit = int(get_setting("super_admin_max"))
+        if _active_super_admin_count() >= limit:
+            return jsonify({"message": f"The organisation already has the maximum of {limit} Super Admins (Admin Console > Settings)."}), 409
     company_name = payload.get("company_name")
     if company_name is not None and company_name not in PAYROLL_COMPANIES:
         return jsonify({"message": "Select one of the supported companies."}), 400
@@ -460,6 +493,11 @@ def update_employee(emp_id):
         if manager_error:
             return jsonify({"message": manager_error}), 400
 
+    old_role = user.role
+    if "role" in editable_fields and payload.get("role") and payload["role"] != user.role:
+        guard_error = super_admin_role_guard(user, payload["role"], actor_id)
+        if guard_error:
+            return guard_error
     for field in editable_fields:
         if field in payload:
             if field == "role" and payload[field] not in ALL_ROLES:
@@ -492,6 +530,11 @@ def update_employee(emp_id):
             db.session.add(structure)
         if structure is not None:
             structure.annual_ctc = annual_ctc
+
+    if user.role != old_role:
+        # New role applies on the person's next request, not after their token expires.
+        user.token_version = (user.token_version or 0) + 1
+        audit("role_changed", "user", user.id, {"before": old_role, "after": user.role})
 
     try:
         db.session.commit()
@@ -626,7 +669,7 @@ def create_department():
 
 
 @bp.post("/convert-candidate/<int:candidate_id>")
-@roles_required(HR_OPERATIONS, HR_RECRUITER)
+@roles_required(HR_OPERATIONS, HR_RECRUITER, SUPER_ADMIN)
 def convert_candidate_to_employee(candidate_id):
     """Hire -> Employee handoff (Section 15 of the Recruiter Specification).
     Pre-fills from the candidate/offer; recruiter/admin supplies the fields the
@@ -694,7 +737,7 @@ def permissions_catalogue():
 
 
 def _can_manage_permissions_for(actor_claims, actor_id, target_user):
-    if actor_claims.get("role") == HR_OPERATIONS:
+    if actor_claims.get("role") in (HR_OPERATIONS, SUPER_ADMIN):
         return True
     return actor_claims.get("role") == MANAGER and target_user.manager_id == actor_id
 

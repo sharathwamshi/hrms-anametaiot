@@ -13,6 +13,7 @@ import ExportButton from "../components/ExportButton";
 import { fmtTime, fmtHours, arrivalLabel, localDateStr, placeLabel, companyYearMonth, setCompanyTimezone } from "../utils/attendanceTime";
 import { useAuth } from "../context/AuthContext";
 import { ROLES } from "../config/roles";
+import SmartTable from "../components/SmartTable";
 
 const TEAM_VIEW_ROLES = [ROLES.MANAGER, ROLES.HR_OPERATIONS, ROLES.OPERATIONS, ROLES.SUPER_ADMIN];
 const APPROVER_ROLES = [ROLES.MANAGER, ROLES.HR_OPERATIONS, ROLES.SUPER_ADMIN];
@@ -90,7 +91,7 @@ function HolidaysPanel({ canManage }) {
 
       {holidays === null ? <Loader /> : (
         <div className="table-wrap">
-          <table className="data-table">
+          <SmartTable className="data-table">
             <thead><tr><th>Date</th><th>Holiday</th><th>Note</th>{canManage && <th></th>}</tr></thead>
             <tbody>
               {holidays.length === 0 && <tr className="empty-row"><td colSpan={canManage ? 4 : 3}>No holidays set for {year} yet.</td></tr>}
@@ -103,7 +104,7 @@ function HolidaysPanel({ canManage }) {
                 </tr>
               ))}
             </tbody>
-          </table>
+          </SmartTable>
         </div>
       )}
     </div>
@@ -247,7 +248,7 @@ function RegularizationReasonsModal({ onClose }) {
         )}
         {reasons === null ? (loadError ? null : <Loader />) : (
           <div className="table-wrap">
-            <table className="data-table">
+            <SmartTable className="data-table" plain>
               <thead><tr><th>Reason</th><th>Description</th><th>Status</th><th></th></tr></thead>
               <tbody>
                 {reasons.length === 0 && <tr className="empty-row"><td colSpan={4}>No reasons defined yet — add one above.</td></tr>}
@@ -282,7 +283,7 @@ function RegularizationReasonsModal({ onClose }) {
                   </tr>
                 ))}
               </tbody>
-            </table>
+            </SmartTable>
           </div>
         )}
       </div>
@@ -418,7 +419,7 @@ function WfhReasonSettingsPanel() {
             </div>
           </form>
           <div className="table-wrap">
-            <table className="data-table">
+            <SmartTable className="data-table" plain>
               <thead><tr><th>Reason</th><th>Status</th><th>Order</th><th>Actions</th></tr></thead>
               <tbody>
                 {!settings.reasons.length && <tr className="empty-row"><td colSpan={4}>No custom WFH reasons. Employees can still choose Other.</td></tr>}
@@ -456,7 +457,7 @@ function WfhReasonSettingsPanel() {
                   </tr>
                 ))}
               </tbody>
-            </table>
+            </SmartTable>
           </div>
         </>
       )}
@@ -536,6 +537,8 @@ export default function Attendance() {
     if (requested === "approvals" && APPROVER_ROLES.includes(user.role)) return "approvals";
     if (requested === "policy" && APPROVER_ROLES.includes(user.role)) return "policy";
     if (requested === "offices") return "work-locations";
+    if (requested === "work-locations") return "work-locations";
+    if (requested === "holidays") return "holidays";
     if (requested === "mine") return "mine";
     return "calendar";
   });
@@ -655,7 +658,7 @@ export default function Attendance() {
           </div>
           {loading ? <Loader /> : (
             <div className="table-wrap">
-              <table className="data-table">
+              <SmartTable className="data-table">
                 <thead><tr><th>Date</th><th>Clock In</th><th>Arrival</th><th>Clock Out</th><th>Hours</th><th>Check-ins</th><th>Where</th><th>WFH reason</th><th>Status</th><th>Regularization</th><th></th></tr></thead>
                 <tbody>
                   {history.length === 0 && <tr className="empty-row"><td colSpan={11}>No attendance records for this month.</td></tr>}
@@ -695,7 +698,7 @@ export default function Attendance() {
                     );
                   })}
                 </tbody>
-              </table>
+              </SmartTable>
             </div>
           )}
         </div>
@@ -776,7 +779,7 @@ export default function Attendance() {
           </div>
           {loading ? <Loader /> : (
             <div className="table-wrap regularization-requests-table-wrap">
-              <table className="data-table regularization-requests-table">
+              <SmartTable className="data-table regularization-requests-table">
                 <colgroup>
                   <col className="regularization-col-employee" />
                   <col className="regularization-col-id" />
@@ -821,7 +824,7 @@ export default function Attendance() {
                     </tr>
                   ))}
                 </tbody>
-              </table>
+              </SmartTable>
             </div>
           )}
         </div>

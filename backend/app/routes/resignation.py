@@ -321,6 +321,9 @@ def _may_view(resignation, actor):
 def _can_approve_stage(resignation, actor, stage):
     if actor.id == resignation.employee_id:
         return False
+    if actor.role == SUPER_ADMIN:
+        # Super Admin can act on any stage so nothing waits on one approver.
+        return True
     if stage == "manager":
         return (
             actor.role in {MANAGER, HR_OPERATIONS, SUPER_ADMIN}
@@ -768,7 +771,7 @@ def resignation_queue():
     ).order_by(ResignationRequest.created_at.asc()).all()
     visible = [
         row for row in rows
-        if (
+        if actor.role == SUPER_ADMIN or (
             (row.status == "withdrawal_pending" and (
                 row.withdrawal_approver_id == actor.id
                 or (
@@ -1306,6 +1309,8 @@ def decide_withdrawal(resignation_id):
         assigned = actor.role in HR_ROLES
     elif resignation.withdrawal_approver_role == "finance":
         assigned = actor.role in FINANCE_ROLES
+    if actor.role == SUPER_ADMIN:
+        assigned = True
     if not assigned:
         return jsonify({"message": "You are not the assigned approver for this withdrawal."}), 403
     if decision == "approve":

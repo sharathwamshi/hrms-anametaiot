@@ -8,19 +8,21 @@ import Loader from "../components/Loader";
 import VendorDetailModal from "../components/VendorDetailModal";
 import { useAuth } from "../context/AuthContext";
 import { ROLES } from "../config/roles";
+import SmartTable from "../components/SmartTable";
 
 const TABS_BY_ROLE = {
   [ROLES.FINANCE_ACCOUNTS]: ["overview", "vendors", "invoices"],
   [ROLES.HR_OPERATIONS]: ["overview", "vendors", "invoices"],
   [ROLES.MANAGER]: ["overview", "vendors", "invoices"],
   [ROLES.OPERATIONS]: ["overview", "vendors", "invoices"],
+  [ROLES.SUPER_ADMIN]: ["overview", "vendors", "invoices"],
 };
 
 export default function Vendors() {
   const { user } = useAuth();
   const navigate = useNavigate();
   const location = useLocation();
-  const canCreate = [ROLES.FINANCE_ACCOUNTS, ROLES.HR_OPERATIONS, ROLES.OPERATIONS].includes(user.role);
+  const canCreate = [ROLES.FINANCE_ACCOUNTS, ROLES.HR_OPERATIONS, ROLES.OPERATIONS, ROLES.SUPER_ADMIN].includes(user.role);
   const tabs = TABS_BY_ROLE[user.role] || ["overview"];
   const [tab, setTab] = useState(
     location.state?.vendorId || location.state?.tab === "vendors" ? "vendors" : tabs[0],
@@ -240,7 +242,7 @@ function VendorsTab({ canCreate, initialVendorId = null }) {
           </div>
         ) : (
           <div className="table-wrap">
-            <table className="data-table vendor-directory-table">
+            <SmartTable className="data-table vendor-directory-table">
               <thead>
                 <tr><th>Company</th><th>Vendor</th><th>Contact</th><th>GSTIN</th><th>Status</th><th>Agreements</th><th>Agreement Expiry</th><th>Actions</th></tr>
               </thead>
@@ -270,7 +272,7 @@ function VendorsTab({ canCreate, initialVendorId = null }) {
                   </tr>
                 ))}
               </tbody>
-            </table>
+            </SmartTable>
           </div>
         )}
       </div>
@@ -288,8 +290,8 @@ function VendorsTab({ canCreate, initialVendorId = null }) {
 
 function InvoicesTab() {
   const { user } = useAuth();
-  const canManage = [ROLES.FINANCE_ACCOUNTS, ROLES.HR_OPERATIONS].includes(user.role);
-  const canApprove = [ROLES.MANAGER, ROLES.HR_OPERATIONS].includes(user.role);
+  const canManage = [ROLES.FINANCE_ACCOUNTS, ROLES.HR_OPERATIONS, ROLES.SUPER_ADMIN].includes(user.role);
+  const canApprove = [ROLES.MANAGER, ROLES.HR_OPERATIONS, ROLES.SUPER_ADMIN].includes(user.role);
 
   const [invoices, setInvoices] = useState([]);
   const [loading, setLoading] = useState(true);
@@ -317,7 +319,7 @@ function InvoicesTab() {
       <div className="card-title-row">
         <h3>All Vendor Invoices</h3>
         <div style={{ display: "flex", gap: 8, alignItems: "center" }}>
-          <ExportButton filename="Vendor_Invoices" />
+          
           <select value={statusFilter} onChange={(e) => setStatusFilter(e.target.value)} style={{ border: "1px solid var(--color-border)", borderRadius: 6, padding: "6px 10px" }}>
             <option value="">All statuses</option>
             <option value="draft">Draft</option>
@@ -330,7 +332,7 @@ function InvoicesTab() {
       </div>
       {loading ? <Loader /> : (
         <div className="table-wrap">
-          <table className="data-table">
+          <SmartTable className="data-table">
             <thead><tr><th>Invoice No.</th><th>Vendor</th><th>Date</th><th>Total</th><th>Status</th><th>Action</th></tr></thead>
             <tbody>
               {invoices.length === 0 && <tr className="empty-row"><td colSpan={6}>No invoices found.</td></tr>}
@@ -361,7 +363,7 @@ function InvoicesTab() {
                 </tr>
               ))}
             </tbody>
-          </table>
+          </SmartTable>
         </div>
       )}
     </div>

@@ -96,7 +96,17 @@ def _current_month_leave_start(today=None):
     return date(today.year, today.month, 1)
 
 
+def _actor_is_super_admin():
+    try:
+        return get_jwt().get("role") == SUPER_ADMIN
+    except Exception:
+        return False
+
+
 def _manager_report_ids(manager_id):
+    # Super Admin manages leave for the whole organisation.
+    if _actor_is_super_admin():
+        return [user.id for user in User.query.filter(User.id != manager_id).all()]
     return [user.id for user in User.query.filter_by(manager_id=manager_id).all()]
 
 
@@ -276,6 +286,12 @@ def _validated_entitlements(payload, field_name="annual_quota"):
 
 
 def _eligible_manager_reports(manager_id):
+    if _actor_is_super_admin():
+        return User.query.filter(
+            User.id != manager_id,
+            User.is_active.is_(True),
+            User.role != CONTRACT_EMPLOYEE,
+        ).all()
     return User.query.filter(
         User.manager_id == manager_id,
         User.is_active.is_(True),
@@ -544,9 +560,9 @@ def pending_approvals():
             "message": "You do not have permission to view approvals."
         }), 403
 
-    query = LeaveRequest.query.filter_by(status="pending").filter(
-        LeaveRequest.user_id != user_id
-    )
+    query = LeaveRequest.query.filter_by(status="pending")
+    if role != SUPER_ADMIN:
+        query = query.filter(LeaveRequest.user_id != user_id)
 
     if role == MANAGER:
         report_ids = [u.id for u in User.query.filter_by(manager_id=user_id).all()]
@@ -561,7 +577,7 @@ def pending_approvals():
 @jwt_required()
 def team_summary():
     manager_id = int(get_jwt_identity())
-    if get_jwt().get("role") != MANAGER:
+    if get_jwt().get("role") not in (MANAGER, SUPER_ADMIN):
         return jsonify({"message": "Only managers can view team leave summaries."}), 403
 
     report_ids = _manager_report_ids(manager_id)
@@ -608,7 +624,7 @@ def team_summary():
 @jwt_required()
 def update_leave_defaults():
     manager_id = int(get_jwt_identity())
-    if get_jwt().get("role") != MANAGER:
+    if get_jwt().get("role") not in (MANAGER, SUPER_ADMIN):
         return jsonify({"message": "Only managers can update leave defaults."}), 403
     updates, error = _validated_entitlements(request.get_json(silent=True))
     if error:
@@ -643,7 +659,7 @@ def update_leave_defaults():
 @jwt_required()
 def update_team_entitlements():
     manager_id = int(get_jwt_identity())
-    if get_jwt().get("role") != MANAGER:
+    if get_jwt().get("role") not in (MANAGER, SUPER_ADMIN):
         return jsonify({"message": "Only managers can update team leave entitlements."}), 403
     updates, error = _validated_entitlements(
         request.get_json(silent=True), field_name="annual_entitlement"
@@ -717,11 +733,12 @@ def update_team_entitlements():
 @jwt_required()
 def update_employee_entitlement(employee_id):
     manager_id = int(get_jwt_identity())
-    if get_jwt().get("role") != MANAGER:
+    if get_jwt().get("role") not in (MANAGER, SUPER_ADMIN):
         return jsonify({"message": "Only managers can update employee leave entitlements."}), 403
-    employee = User.query.filter_by(
-        id=employee_id, manager_id=manager_id, is_active=True
-    ).first()
+    employee_query = User.query.filter_by(id=employee_id, is_active=True)
+    if not _actor_is_super_admin():
+        employee_query = employee_query.filter_by(manager_id=manager_id)
+    employee = employee_query.first()
     if employee is None or employee.role == CONTRACT_EMPLOYEE:
         return jsonify({"message": "You can only update leave entitlements for eligible active direct reports."}), 403
 
@@ -790,7 +807,7 @@ def update_employee_entitlement(employee_id):
 @jwt_required()
 def team_requests():
     manager_id = int(get_jwt_identity())
-    if get_jwt().get("role") != MANAGER:
+    if get_jwt().get("role") not in (MANAGER, SUPER_ADMIN):
         return jsonify({"message": "Only managers can view team leave requests."}), 403
 
     report_ids = _manager_report_ids(manager_id)
@@ -867,7 +884,7 @@ def decide(request_id):
         }), 403
 
     leave_request = LeaveRequest.query.filter_by(id=request_id).with_for_update().first_or_404()
-    if leave_request.user_id == reviewer_id:
+    if leave_request.user_id == reviewer_id and role != SUPER_ADMIN:
         return jsonify({"message": "You cannot approve or reject your own leave request."}), 403
     if role == MANAGER and leave_request.user.manager_id != reviewer_id:
         return jsonify({"message": "You can only review leave requests from your direct reports."}), 403

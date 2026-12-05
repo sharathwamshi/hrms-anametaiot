@@ -4,6 +4,7 @@ import Loader from "../components/Loader";
 import client from "../api/client";
 import { ROLES } from "../config/roles";
 import { useAuth } from "../context/AuthContext";
+import SmartTable from "../components/SmartTable";
 
 const HR_ROLES = [ROLES.HR, ROLES.HR_EXECUTIVE, ROLES.HR_OPERATIONS, ROLES.SUPER_ADMIN];
 const FINANCE_ROLES = [ROLES.FINANCE_ACCOUNTS, ROLES.SUPER_ADMIN];
@@ -703,7 +704,7 @@ export default function Resignation() {
                 <h3>{showingOrganizationHistory ? "Organization resignation history" : "Resignation history"}</h3>
                 {historyRows.length === 0 ? <p className="muted">No resignation requests are available.</p> : (
                   <div className="table-wrap">
-                    <table className="data-table resignation-table">
+                    <SmartTable className="data-table resignation-table">
                       <thead><tr>{showingOrganizationHistory && <th>Employee</th>}<th>Resignation date</th><th>Proposed last day</th><th>Approved last day</th><th>Notice</th><th>Status</th></tr></thead>
                       <tbody>{historyRows.map((item) => (
                         <tr key={item.id} onClick={() => openRequestDetails(item)} className="resignation-row-clickable">
@@ -715,7 +716,7 @@ export default function Resignation() {
                           <td><Status value={item.status} /></td>
                         </tr>
                       ))}</tbody>
-                    </table>
+                    </SmartTable>
                   </div>
                 )}
               </section>
@@ -725,7 +726,7 @@ export default function Resignation() {
                 <div className="card-title-row"><h3>Assigned resignation requests</h3><span className="chip orange">{queue.length} pending</span></div>
                 {queue.length === 0 ? <p className="muted">There are no resignation requests assigned to you.</p> : (
                   <div className="table-wrap">
-                    <table className="data-table resignation-table">
+                    <SmartTable className="data-table resignation-table">
                       <thead><tr><th>Employee</th><th>Company / Department</th><th>Resignation date</th><th>Proposed last day</th><th>Reason</th><th>Approval stage</th><th>Status</th><th>Action</th></tr></thead>
                       <tbody>{queue.map((item) => (
                         <tr key={item.id}>
@@ -739,7 +740,7 @@ export default function Resignation() {
                           <td><button className="btn btn-primary btn-sm" onClick={() => openRequestDetails(item)}>View details</button></td>
                         </tr>
                       ))}</tbody>
-                    </table>
+                    </SmartTable>
                   </div>
                 )}
               </section>
@@ -802,7 +803,7 @@ export default function Resignation() {
                 </form>
                 {routing.length === 0 ? <p className="muted">No approver mappings are configured yet.</p> : (
                   <div className="table-wrap">
-                    <table className="data-table resignation-table">
+                    <SmartTable className="data-table resignation-table">
                       <thead><tr><th>Company / unit</th><th>Approver</th><th>Role</th><th>Action</th></tr></thead>
                       <tbody>{routing.map((item) => (
                         <tr key={item.id}>
@@ -812,7 +813,7 @@ export default function Resignation() {
                           <td><button className="btn btn-outline btn-sm" onClick={() => deleteRouting(item.id)}>Remove</button></td>
                         </tr>
                       ))}</tbody>
-                    </table>
+                    </SmartTable>
                   </div>
                 )}
               </section>

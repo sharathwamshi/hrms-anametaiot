@@ -78,6 +78,11 @@ def create_job():
         requisition_status="pending_approval", status="open",
         created_by=int(get_jwt_identity()),
     )
+    if get_jwt().get("role") == "super_admin":
+        # Super Admin's own requisitions are approved on creation.
+        job.requisition_status = "open"
+        job.approved_by = int(get_jwt_identity())
+        job.approved_at = datetime.utcnow()
     db.session.add(job)
     db.session.commit()
     return jsonify(job.to_dict()), 201
@@ -675,7 +680,7 @@ def add_note(candidate_id):
 # ============================================================================
 
 def _can_verify(candidate, actor):
-    if actor.role == HR_OPERATIONS:
+    if actor.role in (HR_OPERATIONS, "super_admin"):
         return True
     added_by_user = User.query.get(candidate.added_by)
     if not added_by_user:

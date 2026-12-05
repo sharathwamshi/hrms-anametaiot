@@ -82,7 +82,8 @@ with app.app_context():
     ok("S11 Super Admin opens any person's calendar", c.get(f"/api/attendance/team/{ids['e2']}/calendar?month={T.month}&year={T.year}", headers=H["sa"]).status_code == 200)
     ok("S12 manager still limited to their own reports", c.get(f"/api/attendance/team/{ids['e2']}/calendar?month={T.month}&year={T.year}", headers=H["mgr"]).status_code == 403)
     ok("S13 Super Admin edits anyone's day", pj("/api/attendance/manager/regularize", "sa", {"user_id": ids["e1"], "work_date": (T - timedelta(days=2)).isoformat(), "reason_id": RID}).status_code == 201)
-    ok("S14 Super Admin cannot correct their OWN attendance", pj("/api/attendance/manager/regularize", "sa", {"user_id": ids["sa"], "work_date": (T - timedelta(days=2)).isoformat(), "reason_id": RID}).status_code == 403)
+    ok("S14 Super Admin can correct their OWN attendance (no approver to wait on; audited)", pj("/api/attendance/manager/regularize", "sa", {"user_id": ids["sa"], "work_date": (T - timedelta(days=2)).isoformat(), "reason_id": RID}).status_code == 201)
+    ok("S14b HR Operations still cannot correct their own attendance", pj("/api/attendance/manager/regularize", "hr", {"user_id": ids["hr"], "work_date": (T - timedelta(days=2)).isoformat(), "reason_id": RID}).status_code == 403)
     # request review across teams
     pj("/api/attendance/regularize-request", "e2", {"work_date": (T - timedelta(days=3)).isoformat(), "reason_id": RID, "note": "x"})
     pend = c.get("/api/attendance/regularization-requests?status=pending", headers=H["sa"]).get_json()

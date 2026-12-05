@@ -7,7 +7,8 @@ export default function ProtectedRoute({ children, allow }) {
 
   if (loading) return <Loader label="Checking your session..." />;
   if (!user) return <Navigate to="/login" replace />;
-  if (allow && !allow.includes(user.role)) {
+  // Super Admin can open every page (the API applies the same rule).
+  if (allow && !allow.includes(user.role) && user.role !== "super_admin") {
     return (
       <div className="loader-wrap">
         You do not have access to this page for your role ({user.role}).

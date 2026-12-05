@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
 import client from "../api/client";
 import { leaveDaysByYear, localDateStr } from "../utils/attendanceTime";
+import SmartTable from "./SmartTable";
 
 const moneyDays = (value) => `${Number(value || 0)} days`;
 
@@ -61,7 +62,7 @@ export default function LeaveBalancePreview({ leaveTypeId, startDate, endDate, d
             <div key={year} style={{ marginBottom: 8 }}>
               <strong>{year}</strong>
               <div className="table-wrap">
-                <table className="data-table">
+                <SmartTable className="data-table" plain exportable={false}>
                   <thead><tr><th>Leave type</th><th>Allocated</th><th>Used</th><th>Remaining</th></tr></thead>
                   <tbody>
                     {rows.map((balance) => {
@@ -77,7 +78,7 @@ export default function LeaveBalancePreview({ leaveTypeId, startDate, endDate, d
                     })}
                     {!rows.length && <tr className="empty-row"><td colSpan={4}>No balances configured.</td></tr>}
                   </tbody>
-                </table>
+                </SmartTable>
               </div>
             </div>
           );
