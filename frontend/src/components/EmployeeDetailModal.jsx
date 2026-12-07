@@ -9,7 +9,12 @@ import EmployeeDocumentsPanel from "./EmployeeDocumentsPanel";
 import EmployeeManagementPanel from "./EmployeeManagementPanel";
 import EmployeePersonalDetailsPanel from "./EmployeePersonalDetailsPanel";
 import { useAuth } from "../context/AuthContext";
-import { ROLES, ROLE_LABELS } from "../config/roles";
+import {
+  CTC_HIGHER_OFFICIAL_ROLES,
+  CTC_MANAGEMENT_ROLES,
+  ROLES,
+  ROLE_LABELS,
+} from "../config/roles";
 import { DESIGNATION_OPTIONS } from "../config/employeeOptions";
 import ManagerSelector from "./ManagerSelector";
 import { PAYROLL_COMPANIES } from "../config/companies";
@@ -25,13 +30,7 @@ export default function EmployeeDetailModal({ employeeId, onClose, onChanged }) 
   const isSuperAdmin = user.role === ROLES.SUPER_ADMIN;
   const isAdmin = user.role === ROLES.HR_OPERATIONS || isSuperAdmin;
   const isManager = user.role === ROLES.MANAGER;
-  const canManageCtc = [
-    ROLES.HR_OPERATIONS,
-    ROLES.SUPER_ADMIN,
-    ROLES.MANAGER,
-    ROLES.FINANCE_ACCOUNTS,
-    ROLES.OPERATIONS,
-  ].includes(user.role);
+  const canManageCtc = CTC_MANAGEMENT_ROLES.includes(user.role);
 
   const [snapshot, setSnapshot] = useState(null);
   const [managers, setManagers] = useState([]);
@@ -62,7 +61,8 @@ export default function EmployeeDetailModal({ employeeId, onClose, onChanged }) 
     const targetEmployee = snapRes.data.employee;
     const canManageTargetCtc = canManageCtc
       && (!isManager || targetEmployee.manager_id === user.id)
-      && (targetEmployee.role !== ROLES.SUPER_ADMIN || isSuperAdmin);
+      && (isSuperAdmin || !CTC_HIGHER_OFFICIAL_ROLES.includes(targetEmployee.role))
+      && !(CTC_HIGHER_OFFICIAL_ROLES.includes(user.role) && targetEmployee.id === user.id);
     if (isAdmin) {
       try {
         const managersRes = await client.get("/employees/managers");
@@ -144,7 +144,8 @@ export default function EmployeeDetailModal({ employeeId, onClose, onChanged }) 
   const canManage = (isAdmin || isOwnReport) && (!targetIsSuper || isSuperAdmin); // only a Super Admin may touch a Super Admin
   const canManageTargetCtc = canManageCtc
     && (!isManager || isOwnReport)
-    && (!targetIsSuper || isSuperAdmin);
+    && (isSuperAdmin || !CTC_HIGHER_OFFICIAL_ROLES.includes(snapshot?.employee.role))
+    && !(CTC_HIGHER_OFFICIAL_ROLES.includes(user.role) && snapshot?.employee.id === user.id);
 
   const saveInfo = async () => {
     setError("");

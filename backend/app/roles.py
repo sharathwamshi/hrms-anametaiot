@@ -81,6 +81,27 @@ APPROVER_ROLES = [MANAGER, HR_OPERATIONS, SUPER_ADMIN]
 # assignment, policy configuration).
 ADMIN_ROLES = [HR_OPERATIONS, SUPER_ADMIN]
 
+# Annual CTC can be managed by these authorized office roles. Higher-official
+# compensation is additionally restricted to Super Admin in the employee routes.
+CTC_MANAGEMENT_ROLES = (
+    HR_OPERATIONS,
+    SUPER_ADMIN,
+    MANAGER,
+    FINANCE_ACCOUNTS,
+    OPERATIONS,
+    HR,
+    HR_EXECUTIVE,
+)
+CTC_HIGHER_OFFICIAL_ROLES = frozenset({
+    MANAGER,
+    FINANCE_ACCOUNTS,
+    HR_OPERATIONS,
+    OPERATIONS,
+    HR,
+    HR_EXECUTIVE,
+    SUPER_ADMIN,
+})
+
 # Payroll reads and payroll changes are intentionally separate capabilities.
 PAYROLL_VIEW_ROLES = [
     FINANCE_ACCOUNTS, MANAGER, CONTRACT_EMPLOYEE, HR_OPERATIONS,
