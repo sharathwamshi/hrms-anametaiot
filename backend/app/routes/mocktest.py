@@ -12,7 +12,7 @@ from app.models import (
 from app.utils.security import roles_required
 from app.utils.audit import log_action
 from app.utils.ai_grading import grade_subjective_answer, grade_mcq_answer
-from app.roles import RECRUITMENT_ROLES, HR_OPERATIONS, MANAGER
+from app.roles import RECRUITMENT_ROLES, HR_OPERATIONS, MANAGER, SUPER_ADMIN
 
 bp = Blueprint("mocktest", __name__, url_prefix="/api/mocktest")
 
@@ -208,7 +208,7 @@ def list_assignments():
     actor_id = int(get_jwt_identity())
 
     query = MockTestAssignment.query
-    if role not in (HR_OPERATIONS, MANAGER):
+    if role not in (HR_OPERATIONS, MANAGER, SUPER_ADMIN):
         query = query.join(Candidate).filter(Candidate.assigned_to == actor_id)
 
     template_id = request.args.get("template_id", type=int)

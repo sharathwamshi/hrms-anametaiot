@@ -2,6 +2,7 @@ import { useEffect, useState } from "react";
 import client from "../api/client";
 import OfficeLocationsPanel from "./OfficeLocationsPanel";
 import Loader from "./Loader";
+import SmartTable from "./SmartTable";
 
 const inputStyle = { border: "1px solid var(--color-border)", borderRadius: 6, padding: "8px 10px" };
 
@@ -80,7 +81,7 @@ export default function WorkLocationOptionsPanel({ canManage = false, canManageO
         {error && <div className="login-error" style={{ marginBottom: 10 }}>{error}</div>}
         {locations === null ? <Loader /> : (
           <div className="table-wrap">
-            <table className="data-table">
+            <SmartTable className="data-table">
               <thead><tr><th>Location</th><th>Type</th><th>Status</th><th>Default</th>{canManage && <th>Actions</th>}</tr></thead>
               <tbody>
                 {locations.map((location) => (
@@ -127,7 +128,7 @@ export default function WorkLocationOptionsPanel({ canManage = false, canManageO
                 ))}
                 {locations.length === 0 && <tr className="empty-row"><td colSpan={canManage ? 5 : 4}>No work locations are set up.</td></tr>}
               </tbody>
-            </table>
+            </SmartTable>
           </div>
         )}
       </div>

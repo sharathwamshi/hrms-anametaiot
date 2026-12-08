@@ -28,14 +28,29 @@ def create_app(config_class=Config):
             return False
 
         user = db.session.get(User, int(jwt_payload["sub"]))
-        return user is None or not user.is_active
+        if user is None or not user.is_active:
+            return True
+        # Role change, password reset or "sign out everywhere" bumps token_version.
+        if int(jwt_payload.get("tv", 0) or 0) != int(getattr(user, "token_version", 0) or 0):
+            return True
+        # A read-only "view as" token dies as soon as its session is ended.
+        if jwt_payload.get("isid"):
+            from app.models.admin import ImpersonationSession
+            session = db.session.get(ImpersonationSession, int(jwt_payload["isid"]))
+            if session is None or session.ended_at is not None:
+                return True
+        return False
 
     @jwt.revoked_token_loader
     def _revoked_response(_jwt_header, jwt_payload):
         user = db.session.get(User, int(jwt_payload["sub"]))
         if user is None:
             return jsonify({"message": "The employee record for this account could not be found."}), 401
-        return jsonify({"message": "This account is no longer active."}), 401
+        if not user.is_active:
+            return jsonify({"message": "This account is no longer active."}), 401
+        return jsonify({"message": "Your session has ended. Please sign in again.", "session_revoked": True}), 401
+
+    _register_super_admin_hooks(app)
 
     from app.routes.auth import bp as auth_bp
     from app.routes.employees import bp as employees_bp
@@ -57,6 +72,7 @@ def create_app(config_class=Config):
     from app.routes.notifications import bp as notifications_bp
     from app.routes.exports import bp as exports_bp
     from app.routes.resignation import bp as resignation_bp
+    from app.routes.admin import bp as admin_bp
 
     app.register_blueprint(auth_bp)
     app.register_blueprint(employees_bp)
@@ -78,6 +94,7 @@ def create_app(config_class=Config):
     app.register_blueprint(notifications_bp)
     app.register_blueprint(exports_bp)
     app.register_blueprint(resignation_bp)
+    app.register_blueprint(admin_bp)
 
     # Serve public uploaded files while blocking protected document paths.
     from flask import send_from_directory
@@ -125,3 +142,89 @@ def create_app(config_class=Config):
         }), 500
 
     return app
+
+
+# ---------------------------------------------------------------------------
+# Super Admin console hooks: read-only "view as" guard + organisation audit log
+# ---------------------------------------------------------------------------
+_MUTATING = {"POST", "PUT", "PATCH", "DELETE"}
+# High-volume or already-audited calls that would only add noise to the trail.
+_AUDIT_SKIP_PREFIXES = (
+    "/api/auth/login", "/api/auth/refresh", "/api/attendance/location-check",
+    "/api/notifications/register-device", "/api/notifications/unregister-device",
+    "/api/attendance/internal/", "/api/insurance/internal/", "/api/vendors/internal/",
+    "/api/polls/internal/",
+)
+_DOWNLOAD_MARKERS = ("/export", "/download", "/pdf", "export.pdf", "/document", "/selfie/")
+
+
+def _register_super_admin_hooks(app):
+    from flask import request
+    from flask_jwt_extended import get_jwt, verify_jwt_in_request
+
+    @app.before_request
+    def _block_writes_in_view_as():
+        if request.method not in _MUTATING or not request.path.startswith("/api/"):
+            return None
+        if request.path.startswith("/api/admin/view-as/end"):
+            return None
+        try:
+            verify_jwt_in_request(optional=True)
+            claims = get_jwt() or {}
+        except Exception:
+            return None
+        if claims.get("ro"):
+            return jsonify({"message": "You are viewing as another person (read-only). Exit view-as to make changes."}), 403
+        return None
+
+    @app.after_request
+    def _audit_request(response):
+        try:
+            path = request.path
+            if not path.startswith("/api/") or request.method == "OPTIONS":
+                return response
+            is_write = request.method in _MUTATING
+            is_download = request.method == "GET" and any(marker in path for marker in _DOWNLOAD_MARKERS)
+            if not (is_write or is_download) or path.startswith(_AUDIT_SKIP_PREFIXES):
+                return response
+            from app.utils.audit import audit, scrub
+            try:
+                verify_jwt_in_request(optional=True)
+                claims = get_jwt() or {}
+            except Exception:
+                claims = {}
+            if not claims.get("sub"):
+                return response
+            detail = None
+            if is_write:
+                body = request.get_json(silent=True)
+                if body is None and request.form:
+                    body = {key: request.form.get(key) for key in list(request.form.keys())[:40]}
+                if request.files:
+                    body = dict(body or {}, _files=[f.filename for f in request.files.values()][:10])
+                if path.startswith("/api/export/table") and isinstance(body, dict):
+                    body = {"filename": body.get("filename"), "title": body.get("title"),
+                            "rows": len(body.get("rows") or []), "columns": len(body.get("headers") or [])}
+                    is_download = True
+                detail = scrub(body) if body is not None else None
+            elif request.args:
+                detail = {"query": scrub(request.args.to_dict())}
+            view_args = request.view_args or {}
+            entity_id = next((v for v in view_args.values() if isinstance(v, int)), None)
+            # Whatever the view did not commit would have been rolled back at teardown anyway;
+            # roll it back now so only the audit row is written.
+            db.session.rollback()
+            audit(
+                ("download" if is_download else request.method.lower()) + ":" + (request.endpoint or path),
+                entity_type=(request.blueprint or None),
+                entity_id=entity_id,
+                detail=detail,
+                status_code=response.status_code,
+            )
+            db.session.commit()
+        except Exception:  # auditing must never break the response
+            try:
+                db.session.rollback()
+            except Exception:
+                pass
+        return response

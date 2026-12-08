@@ -16,6 +16,7 @@ import {
   BACKDATED_LEAVE_ERROR,
   currentMonthLeaveStart,
 } from "../utils/attendanceTime";
+import SmartTable from "../components/SmartTable";
 
 const APPROVER_ROLES = [ROLES.MANAGER, ROLES.HR_OPERATIONS, ROLES.SUPER_ADMIN];
 
@@ -41,7 +42,8 @@ export default function Leave() {
   const [approvalPage, setApprovalPage] = useState(1);
   const [approvalPageSize, setApprovalPageSize] = useState(10);
   const [approvalSort, setApprovalSort] = useState({ key: "start_date", direction: "desc" });
-  const isManager = user.role === ROLES.MANAGER;
+  // Super Admin gets the full team tools, organisation-wide (the API scopes it).
+  const isManager = user.role === ROLES.MANAGER || user.role === ROLES.SUPER_ADMIN;
   const isApprover = APPROVER_ROLES.includes(user.role) && !isManager;
   const minimumDate = currentMonthLeaveStart();
   const minimumEndDate = form.start_date && (!minimumDate || form.start_date > minimumDate)
@@ -227,32 +229,20 @@ export default function Leave() {
               <button className="btn btn-primary btn-sm" onClick={() => setShowForm(true)}>+ Apply for Leave</button>
             </div>
             <div className="table-wrap">
-              <table className="data-table">
+              <SmartTable className="data-table">
                 <thead>
                   <tr><th>{sortLabel("leave_type", "Type")}</th><th>{sortLabel("start_date", "From")}</th><th>{sortLabel("end_date", "To")}</th><th>{sortLabel("days", "Days")}</th><th>{sortLabel("status", "Status")}</th><th>Reviewer</th></tr>
                 </thead>
                 <tbody>
                   {myRequests.length === 0 && <tr className="empty-row"><td colSpan={6}>No leave requests yet.</td></tr>}
-                  {pageMyRequests.map((r) => (
+                  {sortedMyRequests.map((r) => (
                     <tr key={r.id}>
                       <td>{r.leave_type}</td><td>{r.start_date}</td><td>{r.end_date}</td><td>{r.days}</td>
                       <td><Badge status={r.status} /></td><td>{r.reviewer_name || "—"}</td>
                     </tr>
                   ))}
                 </tbody>
-              </table>
-            </div>
-            <div className="table-pagination">
-              <span>{sortedMyRequests.length ? `Showing ${myPageSize === 0 ? 1 : (myPage - 1) * myPageSize + 1}–${myPageSize === 0 ? sortedMyRequests.length : Math.min(myPage * myPageSize, sortedMyRequests.length)} of ${sortedMyRequests.length}` : "0 requests"}</span>
-              <label>Rows per page
-                <select value={myPageSize} onChange={(event) => { setMyPageSize(Number(event.target.value)); setMyPage(1); }}>
-                  {[10, 25, 50].map((size) => <option key={size} value={size}>{size}</option>)}
-                  <option value={0}>Show All</option>
-                </select>
-              </label>
-              <button type="button" className="btn btn-sm btn-outline" disabled={myPage <= 1} onClick={() => setMyPage((current) => current - 1)}>Previous</button>
-              <span>Page {myPageSize === 0 ? 1 : Math.min(myPage, myPageCount)} of {myPageCount}</span>
-              <button type="button" className="btn btn-sm btn-outline" disabled={myPage >= myPageCount} onClick={() => setMyPage((current) => current + 1)}>Next</button>
+              </SmartTable>
             </div>
           </div>
         </>
@@ -261,13 +251,13 @@ export default function Leave() {
       {leaveTab === "team" && isManager && <ManagerLeaveDashboard />}
       {leaveTab === "team" && isApprover && (
         <div className="card">
-          <div className="card-title-row"><h3>Pending Approvals</h3><ExportButton filename="Leave_Pending_Approvals" /></div>
+          <div className="card-title-row"><h3>Pending Approvals</h3></div>
           <div className="table-wrap">
-            <table className="data-table leave-approvals-table">
+            <SmartTable className="data-table leave-approvals-table">
               <thead><tr><th>{sortApprovalLabel("employee_name", "Employee")}</th><th>{sortApprovalLabel("employee_code", "Employee ID")}</th><th>{sortApprovalLabel("leave_type", "Type")}</th><th>{sortApprovalLabel("start_date", "From")}</th><th>{sortApprovalLabel("end_date", "To")}</th><th>{sortApprovalLabel("days", "Days")}</th><th>Reason</th><th>Action</th></tr></thead>
               <tbody>
                 {approvals.length === 0 && <tr className="empty-row"><td colSpan={8}>No pending requests.</td></tr>}
-                {pageApprovals.map((r) => (
+                {sortedApprovals.map((r) => (
                   <tr key={r.id}>
                     <td>{r.employee_name}</td><td>{r.employee_code}</td><td>{r.leave_type}</td><td>{r.start_date}</td><td>{r.end_date}</td><td>{r.days}</td>
                     <td className="leave-approval-reason-cell">{r.reason || "—"}</td>
@@ -278,19 +268,7 @@ export default function Leave() {
                   </tr>
                 ))}
               </tbody>
-            </table>
-          </div>
-          <div className="table-pagination">
-            <span>{sortedApprovals.length ? `Showing ${approvalPageSize === 0 ? 1 : (approvalPage - 1) * approvalPageSize + 1}–${approvalPageSize === 0 ? sortedApprovals.length : Math.min(approvalPage * approvalPageSize, sortedApprovals.length)} of ${sortedApprovals.length}` : "0 requests"}</span>
-            <label>Rows per page
-              <select value={approvalPageSize} onChange={(event) => { setApprovalPageSize(Number(event.target.value)); setApprovalPage(1); }}>
-                {[10, 25, 50].map((size) => <option key={size} value={size}>{size}</option>)}
-                <option value={0}>Show All</option>
-              </select>
-            </label>
-            <button type="button" className="btn btn-sm btn-outline" disabled={approvalPage <= 1} onClick={() => setApprovalPage((current) => current - 1)}>Previous</button>
-            <span>Page {approvalPageSize === 0 ? 1 : Math.min(approvalPage, approvalPageCount)} of {approvalPageCount}</span>
-            <button type="button" className="btn btn-sm btn-outline" disabled={approvalPage >= approvalPageCount} onClick={() => setApprovalPage((current) => current + 1)}>Next</button>
+            </SmartTable>
           </div>
         </div>
       )}

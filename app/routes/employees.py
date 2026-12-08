@@ -1,3 +1,4 @@
+import re
 from datetime import date, datetime
 from flask import Blueprint, request, jsonify, current_app
 from flask_jwt_extended import jwt_required, get_jwt_identity, get_jwt
@@ -7,6 +8,7 @@ from app.models import User, Department, DeviceToken, LeaveRequest, SalaryStruct
 from app.models.leave import ensure_leave_balances
 from app.utils.compensation import normalize_annual_ctc
 from app.utils.companies import PAYROLL_COMPANIES
+from app.utils.payslip_templates import EMPLOYEE_CATEGORIES
 from app.utils.security import roles_required
 from app.roles import ADMIN_ROLES, ALL_ROLES, HR_OPERATIONS, HR_RECRUITER, MANAGER, SUPER_ADMIN
 from sqlalchemy.exc import SQLAlchemyError
@@ -18,6 +20,20 @@ MAX_REMOVAL_REASON = 255
 COMPENSATION_FIELDS = {"annual_ctc", "ctc", "compensation"}
 EMPLOYEE_WORK_SHIFTS = frozenset({"08:00-17:00", "09:30-18:30"})
 WORK_SHIFT_BUFFER_OPTIONS = frozenset({5, 10, 15})
+WORK_SHIFT_PATTERN = re.compile(
+    r"^(?:[01]\d|2[0-3]):[0-5]\d-(?:[01]\d|2[0-3]):[0-5]\d$"
+)
+
+
+def _validate_work_shift(value):
+    if value in (None, ""):
+        return None, None
+    if not isinstance(value, str) or not WORK_SHIFT_PATTERN.fullmatch(value):
+        return None, "Enter a valid shift using HH:MM-HH:MM, or select a standard shift."
+    start, end = value.split("-")
+    if start == end:
+        return None, "Shift start and end times must be different."
+    return value, None
 
 
 def _validate_work_shift_buffer(value, shift, default=15):
@@ -198,11 +214,14 @@ def create_employee():
         return jsonify({"message": "You do not have permission to set employee compensation."}), 403
     if "ctc" in payload or "compensation" in payload:
         return jsonify({"message": "Use the annual_ctc field to set employee compensation."}), 400
-    work_shift = payload.get("work_shift")
-    if work_shift in (None, ""):
-        work_shift = None
-    elif not isinstance(work_shift, str) or work_shift not in EMPLOYEE_WORK_SHIFTS:
-        return jsonify({"message": "Select one of the supported employee shifts."}), 400
+    work_shift, shift_error = _validate_work_shift(payload.get("work_shift"))
+    if shift_error:
+        return jsonify({"message": shift_error}), 400
+    employee_category = payload.get("employee_category")
+    if employee_category in ("", None):
+        employee_category = None
+    elif not isinstance(employee_category, str) or employee_category not in EMPLOYEE_CATEGORIES:
+        return jsonify({"message": "Select a valid employment type."}), 400
     work_shift_buffer, buffer_error = _validate_work_shift_buffer(
         payload.get("work_shift_buffer_minutes"), work_shift,
     )
@@ -242,6 +261,7 @@ def create_employee():
         email=payload["email"].lower(),
         phone=payload.get("phone"),
         role=payload["role"],
+        employee_category=employee_category,
         company_name=company_name or "Acknowledger First Pvt Ltd",
         designation=payload.get("designation"),
         department_id=payload.get("department_id"),
@@ -288,10 +308,16 @@ def update_employee(emp_id):
         return jsonify({"message": "Use the annual_ctc field to update employee compensation."}), 400
     work_shift = payload.get("work_shift", user.work_shift)
     if "work_shift" in payload:
-        if work_shift in (None, ""):
-            work_shift = None
-        elif not isinstance(work_shift, str) or work_shift not in EMPLOYEE_WORK_SHIFTS:
-            return jsonify({"message": "Select one of the supported employee shifts."}), 400
+        work_shift, shift_error = _validate_work_shift(work_shift)
+        if shift_error:
+            return jsonify({"message": shift_error}), 400
+    employee_category = user.employee_category
+    if "employee_category" in payload:
+        employee_category = payload["employee_category"]
+        if employee_category in ("", None):
+            employee_category = None
+        elif not isinstance(employee_category, str) or employee_category not in EMPLOYEE_CATEGORIES:
+            return jsonify({"message": "Select a valid employment type."}), 400
     if "work_shift" in payload or "work_shift_buffer_minutes" in payload:
         buffer_default = user.work_shift_buffer_minutes or 15
         work_shift_buffer, buffer_error = _validate_work_shift_buffer(
@@ -315,11 +341,14 @@ def update_employee(emp_id):
     if is_manager:
         if user.manager_id != actor_id:
             return jsonify({"message": "You can only edit your own direct reports."}), 403
-        editable_fields = ["full_name", "phone", "designation", "role", "company_name", "work_shift"]
+        editable_fields = [
+            "full_name", "phone", "designation", "role", "company_name",
+            "work_shift", "employee_category",
+        ]
     else:
         editable_fields = [
             "full_name", "phone", "designation", "department_id", "manager_id",
-            "role", "company_name", "work_shift",
+            "role", "company_name", "work_shift", "employee_category",
         ]
 
     if "company_name" in payload and payload["company_name"] not in PAYROLL_COMPANIES:
@@ -338,6 +367,8 @@ def update_employee(emp_id):
             value = manager_id if field == "manager_id" else payload[field]
             if field == "work_shift":
                 value = work_shift
+            elif field == "employee_category":
+                value = employee_category
             setattr(user, field, value)
     if "work_shift" in payload or "work_shift_buffer_minutes" in payload:
         user.work_shift_buffer_minutes = work_shift_buffer

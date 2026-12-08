@@ -1,3 +1,4 @@
+import re
 from datetime import date, datetime
 from flask import Blueprint, request, jsonify, current_app
 from flask_jwt_extended import jwt_required, get_jwt_identity, get_jwt
@@ -8,7 +9,9 @@ from app.models.resignation import ResignationRequest
 from app.models.leave import ensure_leave_balances
 from app.utils.compensation import normalize_annual_ctc
 from app.utils.companies import PAYROLL_COMPANIES
+from app.utils.payslip_templates import EMPLOYEE_CATEGORIES
 from app.utils.security import roles_required
+from app.utils.audit import audit
 from app.roles import (
     ADMIN_ROLES,
     ALL_ROLES,
@@ -30,6 +33,20 @@ MAX_REMOVAL_REASON = 255
 COMPENSATION_FIELDS = {"annual_ctc", "ctc", "compensation"}
 EMPLOYEE_WORK_SHIFTS = frozenset({"08:00-17:00", "09:30-18:30"})
 WORK_SHIFT_BUFFER_OPTIONS = frozenset({5, 10, 15})
+WORK_SHIFT_PATTERN = re.compile(
+    r"^(?:[01]\d|2[0-3]):[0-5]\d-(?:[01]\d|2[0-3]):[0-5]\d$"
+)
+
+
+def _validate_work_shift(value):
+    if value in (None, ""):
+        return None, None
+    if not isinstance(value, str) or not WORK_SHIFT_PATTERN.fullmatch(value):
+        return None, "Enter a valid shift using HH:MM-HH:MM, or select a standard shift."
+    start, end = value.split("-")
+    if start == end:
+        return None, "Shift start and end times must be different."
+    return value, None
 
 
 def _validate_work_shift_buffer(value, shift, default=15):
@@ -44,6 +61,31 @@ def _validate_work_shift_buffer(value, shift, default=15):
     return value, None
 
 
+def _active_super_admin_count(exclude_id=None):
+    query = User.query.filter(User.role == SUPER_ADMIN, User.is_active.is_(True))
+    if exclude_id is not None:
+        query = query.filter(User.id != exclude_id)
+    return query.count()
+
+
+def super_admin_role_guard(user, new_role, actor_id):
+    """Safety rules around the Super Admin role. Returns an error response or None.
+    - nobody can take away their own Super Admin role;
+    - the last active Super Admin can never be demoted;
+    - at most `super_admin_max` (Admin Console setting) active Super Admins."""
+    from app.utils.org_settings import get_setting
+    if user.role == SUPER_ADMIN and new_role != SUPER_ADMIN:
+        if user.id == actor_id:
+            return jsonify({"message": "You can't remove your own Super Admin role. Ask another Super Admin."}), 400
+        if _active_super_admin_count(exclude_id=user.id) == 0:
+            return jsonify({"message": "This is the last active Super Admin. Make someone else Super Admin first."}), 409
+    if new_role == SUPER_ADMIN and user.role != SUPER_ADMIN:
+        limit = int(get_setting("super_admin_max"))
+        if _active_super_admin_count() >= limit:
+            return jsonify({"message": f"The organisation already has the maximum of {limit} Super Admins (Admin Console > Settings)."}), 409
+    return None
+
+
 def _remove_user(user, actor_id, actor_role, reason):
     """Removes (deactivates) a person, with the same safeguards wherever it's triggered.
     Returns an error response, or None on success (caller commits).
@@ -54,6 +96,8 @@ def _remove_user(user, actor_id, actor_role, reason):
         return jsonify({"message": "You can't remove your own account."}), 400
     if user.role == SUPER_ADMIN and actor_role != SUPER_ADMIN:
         return jsonify({"message": "Only a Super Admin can remove a Super Admin."}), 403
+    if user.role == SUPER_ADMIN and user.is_active and _active_super_admin_count(exclude_id=user.id) == 0:
+        return jsonify({"message": "This is the last active Super Admin and can't be removed."}), 409
     if actor_role == MANAGER:
         if user.manager_id != actor_id:
             return jsonify({"message": "You can only remove your own direct reports."}), 403
@@ -286,11 +330,14 @@ def create_employee():
         return jsonify({"message": "You do not have permission to set employee compensation."}), 403
     if "ctc" in payload or "compensation" in payload:
         return jsonify({"message": "Use the annual_ctc field to set employee compensation."}), 400
-    work_shift = payload.get("work_shift")
-    if work_shift in (None, ""):
-        work_shift = None
-    elif not isinstance(work_shift, str) or work_shift not in EMPLOYEE_WORK_SHIFTS:
-        return jsonify({"message": "Select one of the supported employee shifts."}), 400
+    work_shift, shift_error = _validate_work_shift(payload.get("work_shift"))
+    if shift_error:
+        return jsonify({"message": shift_error}), 400
+    employee_category = payload.get("employee_category")
+    if employee_category in ("", None):
+        employee_category = None
+    elif not isinstance(employee_category, str) or employee_category not in EMPLOYEE_CATEGORIES:
+        return jsonify({"message": "Select a valid employment type."}), 400
     work_shift_buffer, buffer_error = _validate_work_shift_buffer(
         payload.get("work_shift_buffer_minutes"), work_shift,
     )
@@ -316,6 +363,11 @@ def create_employee():
         return jsonify({"message": "Only a Super Admin can create another Super Admin."}), 403
     if annual_ctc is not None and payload["role"] in CTC_HIGHER_OFFICIAL_ROLES and claims.get("role") != SUPER_ADMIN:
         return jsonify({"message": "Only a Super Admin can set a higher official's compensation."}), 403
+    if payload["role"] == SUPER_ADMIN:
+        from app.utils.org_settings import get_setting
+        limit = int(get_setting("super_admin_max"))
+        if _active_super_admin_count() >= limit:
+            return jsonify({"message": f"The organisation already has the maximum of {limit} Super Admins (Admin Console > Settings)."}), 409
     company_name = payload.get("company_name")
     if company_name is not None and company_name not in PAYROLL_COMPANIES:
         return jsonify({"message": "Select one of the supported companies."}), 400
@@ -346,6 +398,7 @@ def create_employee():
         email=payload["email"].lower(),
         phone=payload.get("phone"),
         role=payload["role"],
+        employee_category=employee_category,
         company_name=company_name or "Acknowledger First Pvt Ltd",
         designation=payload.get("designation"),
         department_id=department_id,
@@ -396,10 +449,16 @@ def update_employee(emp_id):
             return denied
     work_shift = payload.get("work_shift", user.work_shift)
     if "work_shift" in payload:
-        if work_shift in (None, ""):
-            work_shift = None
-        elif not isinstance(work_shift, str) or work_shift not in EMPLOYEE_WORK_SHIFTS:
-            return jsonify({"message": "Select one of the supported employee shifts."}), 400
+        work_shift, shift_error = _validate_work_shift(work_shift)
+        if shift_error:
+            return jsonify({"message": shift_error}), 400
+    employee_category = user.employee_category
+    if "employee_category" in payload:
+        employee_category = payload["employee_category"]
+        if employee_category in ("", None):
+            employee_category = None
+        elif not isinstance(employee_category, str) or employee_category not in EMPLOYEE_CATEGORIES:
+            return jsonify({"message": "Select a valid employment type."}), 400
     if "work_shift" in payload or "work_shift_buffer_minutes" in payload:
         buffer_default = user.work_shift_buffer_minutes or 15
         work_shift_buffer, buffer_error = _validate_work_shift_buffer(
@@ -423,11 +482,14 @@ def update_employee(emp_id):
     if is_manager:
         if user.manager_id != actor_id:
             return jsonify({"message": "You can only edit your own direct reports."}), 403
-        editable_fields = ["full_name", "phone", "designation", "role", "company_name", "work_shift"]
+        editable_fields = [
+            "full_name", "phone", "designation", "role", "company_name",
+            "work_shift", "employee_category",
+        ]
     else:
         editable_fields = [
             "full_name", "phone", "designation", "department_id", "manager_id",
-            "role", "company_name", "work_shift",
+            "role", "company_name", "work_shift", "employee_category",
         ]
 
     if "company_name" in payload and payload["company_name"] not in PAYROLL_COMPANIES:
@@ -439,6 +501,11 @@ def update_employee(emp_id):
         if manager_error:
             return jsonify({"message": manager_error}), 400
 
+    old_role = user.role
+    if "role" in editable_fields and payload.get("role") and payload["role"] != user.role:
+        guard_error = super_admin_role_guard(user, payload["role"], actor_id)
+        if guard_error:
+            return guard_error
     for field in editable_fields:
         if field in payload:
             if field == "role" and payload[field] not in ALL_ROLES:
@@ -446,6 +513,8 @@ def update_employee(emp_id):
             value = manager_id if field == "manager_id" else payload[field]
             if field == "work_shift":
                 value = work_shift
+            elif field == "employee_category":
+                value = employee_category
             setattr(user, field, value)
     if "work_shift" in payload or "work_shift_buffer_minutes" in payload:
         user.work_shift_buffer_minutes = work_shift_buffer
@@ -469,6 +538,11 @@ def update_employee(emp_id):
             db.session.add(structure)
         if structure is not None:
             structure.annual_ctc = annual_ctc
+
+    if user.role != old_role:
+        # New role applies on the person's next request, not after their token expires.
+        user.token_version = (user.token_version or 0) + 1
+        audit("role_changed", "user", user.id, {"before": old_role, "after": user.role})
 
     try:
         db.session.commit()
@@ -603,7 +677,7 @@ def create_department():
 
 
 @bp.post("/convert-candidate/<int:candidate_id>")
-@roles_required(HR_OPERATIONS, HR_RECRUITER)
+@roles_required(HR_OPERATIONS, HR_RECRUITER, SUPER_ADMIN)
 def convert_candidate_to_employee(candidate_id):
     """Hire -> Employee handoff (Section 15 of the Recruiter Specification).
     Pre-fills from the candidate/offer; recruiter/admin supplies the fields the
@@ -671,7 +745,7 @@ def permissions_catalogue():
 
 
 def _can_manage_permissions_for(actor_claims, actor_id, target_user):
-    if actor_claims.get("role") == HR_OPERATIONS:
+    if actor_claims.get("role") in (HR_OPERATIONS, SUPER_ADMIN):
         return True
     return actor_claims.get("role") == MANAGER and target_user.manager_id == actor_id
 

@@ -2,6 +2,7 @@ import { useEffect, useState } from "react";
 import client from "../api/client";
 import Loader from "./Loader";
 import { getBrowserLocation, mapsUrl } from "../utils/geo";
+import SmartTable from "./SmartTable";
 
 const inputStyle = { border: "1px solid var(--color-border)", borderRadius: 6, padding: "8px 10px" };
 const blank = { name: "", latitude: "", longitude: "", radius_meters: "200" };
@@ -79,7 +80,7 @@ export default function OfficeLocationsPanel({ canManage }) {
       {error && <div className="login-error" style={{ marginBottom: 10 }}>{error}</div>}
       {rows === null ? <Loader /> : (
         <div className="table-wrap">
-          <table className="data-table">
+          <SmartTable className="data-table">
             <thead><tr><th>Office</th><th>Centre</th><th>Radius</th><th>Status</th>{canManage && <th></th>}</tr></thead>
             <tbody>
               {rows.length === 0 && <tr className="empty-row"><td colSpan={canManage ? 5 : 4}>No office locations yet{canManage ? " — add the first one above." : "."}</td></tr>}
@@ -99,7 +100,7 @@ export default function OfficeLocationsPanel({ canManage }) {
                 </tr>
               ))}
             </tbody>
-          </table>
+          </SmartTable>
         </div>
       )}
     </div>

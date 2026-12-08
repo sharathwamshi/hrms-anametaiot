@@ -9,15 +9,16 @@ import EditVendorAgreementModal from "./EditVendorAgreementModal";
 import { downloadFile } from "../utils/download";
 import { useAuth } from "../context/AuthContext";
 import { ROLES } from "../config/roles";
+import SmartTable from "./SmartTable";
 
 export default function VendorDetailModal({ vendorId, onClose, onChanged }) {
   const { user } = useAuth();
-  const canManageAgreements = [ROLES.FINANCE_ACCOUNTS, ROLES.HR_OPERATIONS, ROLES.OPERATIONS].includes(user.role);
-  const canManageHires = [ROLES.FINANCE_ACCOUNTS, ROLES.HR_OPERATIONS].includes(user.role);
-  const canManageInvoices = [ROLES.FINANCE_ACCOUNTS, ROLES.HR_OPERATIONS].includes(user.role);
-  const canEditVendor = user.role === ROLES.HR_OPERATIONS;
-  const canDeleteVendor = user.role === ROLES.HR_OPERATIONS;
-  const canApprove = [ROLES.MANAGER, ROLES.HR_OPERATIONS].includes(user.role);
+  const canManageAgreements = [ROLES.FINANCE_ACCOUNTS, ROLES.HR_OPERATIONS, ROLES.OPERATIONS, ROLES.SUPER_ADMIN].includes(user.role);
+  const canManageHires = [ROLES.FINANCE_ACCOUNTS, ROLES.HR_OPERATIONS, ROLES.SUPER_ADMIN].includes(user.role);
+  const canManageInvoices = [ROLES.FINANCE_ACCOUNTS, ROLES.HR_OPERATIONS, ROLES.SUPER_ADMIN].includes(user.role);
+  const canEditVendor = [ROLES.HR_OPERATIONS, ROLES.SUPER_ADMIN].includes(user.role);
+  const canDeleteVendor = [ROLES.HR_OPERATIONS, ROLES.SUPER_ADMIN].includes(user.role);
+  const canApprove = [ROLES.MANAGER, ROLES.HR_OPERATIONS, ROLES.SUPER_ADMIN].includes(user.role);
 
   const [vendor, setVendor] = useState(null);
   const [hires, setHires] = useState([]);
@@ -197,7 +198,7 @@ export default function VendorDetailModal({ vendorId, onClose, onChanged }) {
                 </div>
               </div>
               <div className="table-wrap" style={{ marginTop: 6 }}>
-                <table className="data-table">
+                <SmartTable className="data-table" plain exportable={false}>
                   <thead><tr><th>Role</th><th>Fee %</th><th>Replacement</th><th>Billable after</th></tr></thead>
                   <tbody>
                     {a.roles.map((r) => (
@@ -207,7 +208,7 @@ export default function VendorDetailModal({ vendorId, onClose, onChanged }) {
                       </tr>
                     ))}
                   </tbody>
-                </table>
+                </SmartTable>
               </div>
             </div>
           ))}

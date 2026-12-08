@@ -33,6 +33,9 @@ class User(db.Model):
     emergency_contact_phone = db.Column(db.String(30), nullable=True)
     uan = db.Column(db.String(12), nullable=True)
     bank_account_name = db.Column(db.String(150), nullable=True)
+    bank_account_number = db.Column(db.String(40), nullable=True)
+    pan = db.Column(db.String(20), nullable=True)
+    location = db.Column(db.String(120), nullable=True)
 
     role = db.Column(db.String(30), nullable=False)  # see app/roles.py
     employee_category = db.Column(db.String(20), nullable=True)
@@ -101,6 +104,7 @@ class User(db.Model):
             "phone": self.phone,
             "role": self.role,
             "company_name": self.company_name,
+            "employee_category": self.employee_category,
             "designation": self.designation,
             "department": self.department.name if self.department else None,
             "department_id": self.department_id,
@@ -144,4 +148,8 @@ class User(db.Model):
             "emergency_contact_name": self.emergency_contact_name,
             "emergency_contact_relationship": self.emergency_contact_relationship,
             "emergency_contact_phone": self.emergency_contact_phone,
+            "location": self.location,
+            "pan": self.pan,
+            "bank_account_name": self.bank_account_name,
+            "bank_account_number": self.bank_account_number,
         }

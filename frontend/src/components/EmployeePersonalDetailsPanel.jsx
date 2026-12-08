@@ -12,6 +12,10 @@ const EMPTY_PROFILE = {
   emergency_contact_name: "",
   emergency_contact_relationship: "",
   emergency_contact_phone: "",
+  location: "",
+  pan: "",
+  bank_account_name: "",
+  bank_account_number: "",
 };
 
 export default function EmployeePersonalDetailsPanel({ employeeId, canEdit = false, onChanged }) {
@@ -48,6 +52,7 @@ export default function EmployeePersonalDetailsPanel({ employeeId, canEdit = fal
         "full_name", "email", "phone", "date_of_birth", "gender",
         "residential_address", "permanent_address", "emergency_contact_name",
         "emergency_contact_relationship", "emergency_contact_phone",
+        "location", "pan", "bank_account_name", "bank_account_number",
       ];
       const payload = Object.fromEntries(editableFields.map((field) => [field, profile[field]]));
       const { data } = await client.patch(`/employees/${employeeId}/profile`, payload);
@@ -113,6 +118,27 @@ export default function EmployeePersonalDetailsPanel({ employeeId, canEdit = fal
               <textarea rows={3} maxLength={2000} value={profile.permanent_address || ""} onChange={(event) => update("permanent_address", event.target.value)} />
             </div>
           </div>
+          <h4>Identity, location &amp; bank details</h4>
+          <div className="form-grid">
+            <div className="form-field">
+              <label>Location</label>
+              <input maxLength={120} value={profile.location || ""} onChange={(event) => update("location", event.target.value)} />
+            </div>
+            <div className="form-field">
+              <label>PAN</label>
+              <input maxLength={10} autoCapitalize="characters" value={profile.pan || ""} onChange={(event) => update("pan", event.target.value.toUpperCase())} />
+            </div>
+          </div>
+          <div className="form-grid">
+            <div className="form-field">
+              <label>Bank account name</label>
+              <input maxLength={150} value={profile.bank_account_name || ""} onChange={(event) => update("bank_account_name", event.target.value)} />
+            </div>
+            <div className="form-field">
+              <label>Bank account number</label>
+              <input type="text" maxLength={40} value={profile.bank_account_number || ""} onChange={(event) => update("bank_account_number", event.target.value)} />
+            </div>
+          </div>
           <h4>Emergency contact</h4>
           <div className="form-grid">
             <div className="form-field">
@@ -142,6 +168,10 @@ export default function EmployeePersonalDetailsPanel({ employeeId, canEdit = fal
           {field("Gender", profile.gender)}
           {field("Residential address", profile.residential_address)}
           {field("Permanent address", profile.permanent_address)}
+          {field("Location", profile.location)}
+          {field("PAN", profile.pan)}
+          {field("Bank account name", profile.bank_account_name)}
+          {field("Bank account number", profile.bank_account_number)}
           {field("Emergency contact", profile.emergency_contact_name)}
           {field("Emergency contact relationship", profile.emergency_contact_relationship)}
           {field("Emergency contact phone", profile.emergency_contact_phone)}

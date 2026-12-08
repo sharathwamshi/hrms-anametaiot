@@ -11,17 +11,19 @@ import { useAuth } from "../context/AuthContext";
 import { ROLES } from "../config/roles";
 import { parseUtc } from "../utils/datetime";
 import { downloadFile } from "../utils/download";
+import SmartTable from "../components/SmartTable";
 
 const TABS_BY_ROLE = {
   [ROLES.HR_RECRUITER]: ["jobs", "candidates", "mocktests"],
   [ROLES.HR_OPERATIONS]: ["jobs", "candidates", "mocktests", "feed", "performance"],
   [ROLES.MANAGER]: ["jobs", "candidates", "feed", "performance"],
+  [ROLES.SUPER_ADMIN]: ["jobs", "candidates", "mocktests", "feed", "performance"],
 };
 
 export default function Recruitment() {
   const { user } = useAuth();
-  const canRecruit = [ROLES.HR_RECRUITER, ROLES.HR_OPERATIONS].includes(user.role);
-  const canApprove = [ROLES.MANAGER, ROLES.HR_OPERATIONS].includes(user.role);
+  const canRecruit = [ROLES.HR_RECRUITER, ROLES.HR_OPERATIONS, ROLES.SUPER_ADMIN].includes(user.role);
+  const canApprove = [ROLES.MANAGER, ROLES.HR_OPERATIONS, ROLES.SUPER_ADMIN].includes(user.role);
   const tabs = TABS_BY_ROLE[user.role] || ["jobs"];
   const [tab, setTab] = useState(tabs[0]);
 
@@ -800,7 +802,7 @@ function MockTestsTab() {
               </div>
               {rankingsFor === t.id && (
                 <div className="table-wrap" style={{ marginTop: 10 }}>
-                  <table className="data-table">
+                  <SmartTable className="data-table">
                     <thead><tr><th>Rank</th><th>Candidate</th><th>Attempt</th><th>Score</th><th>%</th><th>Result</th></tr></thead>
                     <tbody>
                       {rankings.length === 0 && <tr className="empty-row"><td colSpan={6}>No completed attempts yet.</td></tr>}
@@ -812,7 +814,7 @@ function MockTestsTab() {
                         </tr>
                       ))}
                     </tbody>
-                  </table>
+                  </SmartTable>
                 </div>
               )}
             </div>
@@ -1009,10 +1011,10 @@ function FeedTab() {
 
   return (
     <div className="card">
-      <div className="card-title-row"><h3>Newly Added Candidates (last 14 days)</h3><ExportButton filename="Newly_Added_Candidates" /></div>
+      <div className="card-title-row"><h3>Newly Added Candidates (last 14 days)</h3></div>
       {loading ? <Loader /> : (
         <div className="table-wrap">
-          <table className="data-table">
+          <SmartTable className="data-table">
             <thead><tr><th>Name</th><th>Job</th><th>Source</th><th>Validation</th><th>Verification</th><th>Added</th></tr></thead>
             <tbody>
               {feed.length === 0 && <tr className="empty-row"><td colSpan={6}>No new candidates in this window.</td></tr>}
@@ -1025,7 +1027,7 @@ function FeedTab() {
                 </tr>
               ))}
             </tbody>
-          </table>
+          </SmartTable>
         </div>
       )}
       {selectedCandidateId && (

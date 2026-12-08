@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useState } from "react";
 import client from "../api/client";
+import SmartTable from "./SmartTable";
 
 export default function LeaveApprovalsPanel() {
   const [requests, setRequests] = useState([]);
@@ -38,7 +39,7 @@ export default function LeaveApprovalsPanel() {
       {error && <div className="login-error" style={{ marginBottom: 10 }}>{error}</div>}
       {loading ? <p className="muted">Loading leave requests…</p> : (
         <div className="table-wrap">
-          <table className="data-table">
+          <SmartTable className="data-table">
             <thead>
               <tr><th>Employee</th><th>Type</th><th>From</th><th>To</th><th>Days</th><th>Reason</th><th>Action</th></tr>
             </thead>
@@ -61,7 +62,7 @@ export default function LeaveApprovalsPanel() {
                 </tr>
               ))}
             </tbody>
-          </table>
+          </SmartTable>
         </div>
       )}
     </div>

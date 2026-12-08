@@ -4,6 +4,7 @@ import Loader from "../components/Loader";
 import client from "../api/client";
 import { ROLES } from "../config/roles";
 import { useAuth } from "../context/AuthContext";
+import SmartTable from "../components/SmartTable";
 
 const MANAGEMENT_ROLES = [ROLES.MANAGER, ROLES.HR_OPERATIONS, ROLES.FINANCE_ACCOUNTS, ROLES.SUPER_ADMIN];
 const TYPES = ["health", "life", "accident", "dental", "vision", "travel", "other"];
@@ -315,10 +316,10 @@ export default function Insurance() {
             <div className="form-field"><label>Insurance type</label><select value={filters.type} onChange={(e) => setFilters({ ...filters, type: e.target.value })}><option value="">All types</option>{availableTypes.map((type) => <option key={type} value={type}>{type}</option>)}</select></div>
             <div className="form-field"><label>Expiry status</label><select value={filters.status} onChange={(e) => setFilters({ ...filters, status: e.target.value })}><option value="">All statuses</option><option value="active">Active</option><option value="expiring_soon">Expiring soon</option><option value="expired">Expired</option><option value="archived">Archived</option></select></div>
           </div>
-          <div className="table-wrap"><table className="data-table"><thead><tr><th>Employee</th><th>Type</th><th>Provider</th><th>Policy number</th><th>Expiry</th><th>Status</th><th /></tr></thead><tbody>
+          <div className="table-wrap"><SmartTable className="data-table"><thead><tr><th>Employee</th><th>Type</th><th>Provider</th><th>Policy number</th><th>Expiry</th><th>Status</th><th /></tr></thead><tbody>
             {filtered.map((policy) => <tr key={policy.id}><td>{policy.employee_name || "You"}<div className="muted">{policy.employee_code}</div></td><td>{policy.insurance_type}</td><td>{policy.provider_name}</td><td>{policy.policy_number}</td><td>{policy.policy_expiry_date}</td><td><span className={`chip ${policy.expiry_status === "expired" ? "red" : policy.expiry_status === "expiring_soon" ? "orange" : "green"}`}>{statusLabel(policy.expiry_status)}</span></td><td><button className="btn btn-sm btn-outline" onClick={() => openPolicy(policy)}>View</button></td></tr>)}
             {filtered.length === 0 && <tr className="empty-row"><td colSpan="7">No insurance policies found.</td></tr>}
-          </tbody></table></div>
+          </tbody></SmartTable></div>
         </section>
       )}
       {(isManager || selected) && (

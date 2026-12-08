@@ -2,6 +2,7 @@ import { useEffect, useState } from "react";
 import client from "../api/client";
 import Badge from "./Badge";
 import { formatCompanyDateLabel, fmtHours, fmtTime, toLocalInput } from "../utils/attendanceTime";
+import SmartTable from "./SmartTable";
 
 function attendanceSessions(record) {
   if (record.sessions?.length) return record.sessions;
@@ -133,7 +134,7 @@ export default function EmployeeAttendanceSection({ employee }) {
         <div className="muted" style={{ padding: 12 }}>Loading attendance…</div>
       ) : !error && (
         <div className="table-wrap" style={{ maxHeight: 320, overflowY: "auto" }}>
-          <table className="data-table employee-attendance-table">
+          <SmartTable className="data-table employee-attendance-table">
             <thead>
               <tr>
                 <th>Date</th>
@@ -215,7 +216,7 @@ export default function EmployeeAttendanceSection({ employee }) {
                 );
               })}
             </tbody>
-          </table>
+          </SmartTable>
         </div>
       )}
     </div>

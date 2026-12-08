@@ -105,29 +105,38 @@ CTC_HIGHER_OFFICIAL_ROLES = frozenset({
 # Payroll reads and payroll changes are intentionally separate capabilities.
 PAYROLL_VIEW_ROLES = [
     FINANCE_ACCOUNTS, MANAGER, CONTRACT_EMPLOYEE, HR_OPERATIONS,
-    OPERATIONS, HR_RECRUITER,
+    OPERATIONS, HR_RECRUITER, SUPER_ADMIN,
 ]
-PAYROLL_EDIT_ROLES = [FINANCE_ACCOUNTS, OPERATIONS]
+PAYROLL_EDIT_ROLES = [FINANCE_ACCOUNTS, OPERATIONS, SUPER_ADMIN]
 PAYROLL_ROLES = PAYROLL_VIEW_ROLES
 INSURANCE_MANAGEMENT_ROLES = [MANAGER, HR_OPERATIONS, FINANCE_ACCOUNTS, SUPER_ADMIN]
 
 # Roles that manage recruitment pipeline.
-RECRUITMENT_ROLES = [HR_RECRUITER, HR_OPERATIONS]
+RECRUITMENT_ROLES = [HR_RECRUITER, HR_OPERATIONS, SUPER_ADMIN]
 
 # Roles that manage vendor agreements, hires, and invoices day-to-day.
-VENDOR_CREATE_ROLES = [FINANCE_ACCOUNTS, HR_OPERATIONS, OPERATIONS]
-VENDOR_MANAGEMENT_ROLES = [FINANCE_ACCOUNTS, HR_OPERATIONS, OPERATIONS]
-VENDOR_VIEW_ROLES = [FINANCE_ACCOUNTS, HR_OPERATIONS, MANAGER, OPERATIONS]
-VENDOR_EDIT_ROLES = [HR_OPERATIONS]
+VENDOR_CREATE_ROLES = [FINANCE_ACCOUNTS, HR_OPERATIONS, OPERATIONS, SUPER_ADMIN]
+VENDOR_MANAGEMENT_ROLES = [FINANCE_ACCOUNTS, HR_OPERATIONS, OPERATIONS, SUPER_ADMIN]
+VENDOR_VIEW_ROLES = [FINANCE_ACCOUNTS, HR_OPERATIONS, MANAGER, OPERATIONS, SUPER_ADMIN]
+VENDOR_EDIT_ROLES = [HR_OPERATIONS, SUPER_ADMIN]
 # Who may see the in-house recruiter overview (Finance needs it for payroll/incentive
 # attribution; a Manager only ever sees their own direct reports).
-RECRUITER_OVERVIEW_ROLES = [FINANCE_ACCOUNTS, HR_OPERATIONS, MANAGER]
+RECRUITER_OVERVIEW_ROLES = [FINANCE_ACCOUNTS, HR_OPERATIONS, MANAGER, SUPER_ADMIN]
 
 # Roles that approve a vendor invoice before it's considered official.
-VENDOR_APPROVER_ROLES = [MANAGER, HR_OPERATIONS]
+VENDOR_APPROVER_ROLES = [MANAGER, HR_OPERATIONS, SUPER_ADMIN]
 
 # Who sees and may correct EVERY active person's attendance (not just direct reports),
 # including exact locations and selfies.
 ATTENDANCE_FULL_ACCESS_ROLES = [HR_OPERATIONS, SUPER_ADMIN]
 # Who defines office geofences (the places people are expected to punch from).
 OFFICE_ADMIN_ROLES = [SUPER_ADMIN]
+
+
+# Super Admin is the platform superuser: every role gate lets it through (see
+# app.utils.security.roles_required). Keep this list of hard limits short.
+SUPER_ADMIN_DEFAULT_MAX = 3
+
+
+def is_super_admin(role):
+    return role == SUPER_ADMIN

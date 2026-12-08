@@ -25,6 +25,7 @@ import Insurance from "./pages/Insurance";
 
 import { ALL_ROLES, PAYROLL_MANAGEMENT_ROLES, ROLES } from "./config/roles";
 import Resignation from "./pages/Resignation";
+import AdminConsole from "./pages/AdminConsole";
 
 export default function App() {
   const { loading } = useAuth();
@@ -200,6 +201,14 @@ export default function App() {
         }
       />
 
+      <Route
+        path="/admin"
+        element={(
+          <ProtectedRoute allow={[ROLES.SUPER_ADMIN]}>
+            <AdminConsole />
+          </ProtectedRoute>
+        )}
+      />
       <Route path="/profile" element={<ProtectedRoute><Profile /></ProtectedRoute>} />
       <Route path="/insurance" element={<ProtectedRoute><Insurance /></ProtectedRoute>} />
         <Route path="/documents" element={<ProtectedRoute><Navigate to="/profile#documents" replace /></ProtectedRoute>} />

@@ -23,6 +23,10 @@ PROFILE_FIELDS = {
     "emergency_contact_name": (150, True),
     "emergency_contact_relationship": (100, True),
     "emergency_contact_phone": (30, True),
+    "location": (120, True),
+    "pan": (10, True),
+    "bank_account_name": (150, True),
+    "bank_account_number": (40, True),
 }
 FAMILY_FIELDS = {
     "name": (150, False),
@@ -126,6 +130,10 @@ def _validate_profile(payload):
                 raise ValueError("Enter a valid phone number.")
             if field == "emergency_contact_phone" and value and not re.fullmatch(r"[+0-9().\-\s]{5,30}", value):
                 raise ValueError("Enter a valid emergency contact phone number.")
+            if field == "pan" and value:
+                value = value.upper()
+                if not re.fullmatch(r"[A-Z]{5}[0-9]{4}[A-Z]", value):
+                    raise ValueError("Enter a valid 10-character PAN.")
             values[field] = value.lower() if field == "email" and value else value
     return values
 

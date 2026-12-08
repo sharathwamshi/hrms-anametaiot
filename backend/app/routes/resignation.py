@@ -362,6 +362,9 @@ def _can_approve_stage(resignation, actor, stage):
         if employee and employee.role == SUPER_ADMIN and stage == "manager":
             return resignation.current_approver_id == actor.id
         return stage in {"manager", "super_admin", "finance"}
+    if actor.role == SUPER_ADMIN:
+        # Super Admin can act on any stage so nothing waits on one approver.
+        return True
     if stage == "manager":
         return (
             actor.role in {MANAGER, HR_OPERATIONS, SUPER_ADMIN}
@@ -837,7 +840,7 @@ def resignation_queue():
     ).order_by(ResignationRequest.created_at.asc()).all()
     visible = [
         row for row in rows
-        if (
+        if actor.role == SUPER_ADMIN or (
             (row.status == "withdrawal_pending" and (
                 row.withdrawal_approver_id == actor.id
                 or (
@@ -1296,64 +1299,6 @@ def request_date_change(resignation_id):
     return jsonify(_serialize(resignation, include_history=True)), 201
 
 
-@bp.post("/<int:resignation_id>/withdrawal")
-@jwt_required()
-def request_withdrawal(resignation_id):
-    resignation = _locked_resignation(resignation_id)
-    actor = _actor()
-    if actor.id != resignation.employee_id:
-        return jsonify({"message": "Only the employee may request withdrawal."}), 403
-    if not resignation.active_key or resignation.status in (*TERMINAL_RESIGNATION_STATUSES, "withdrawal_pending"):
-        return jsonify({"message": "This resignation cannot be withdrawn."}), 409
-    if (
-        resignation.exit_choice == "full_notice_buyback"
-        and resignation.buyback_payment_status == "verified"
-    ):
-        return jsonify({"message": "A resignation cannot be withdrawn after Finance has verified the full buyback payment."}), 409
-    if resignation.pending_revision_id:
-        return jsonify({"message": "Resolve the pending date change before requesting withdrawal."}), 409
-    stage = resignation.current_stage
-    if stage == "manager":
-        approver_id, approver_role = resignation.current_approver_id, None
-    elif stage == "super_admin":
-        if not _super_admin_approvers(actor.id):
-            return jsonify({"message": "No active Super Admin is available to approve this withdrawal."}), 409
-        approver_id, approver_role = None, "super_admin"
-    elif stage == "finance":
-        approver_id, approver_role = None, "finance"
-    else:
-        approver_id, approver_role = None, "hr"
-    if approver_id == actor.id:
-        return jsonify({"message": "You cannot approve your own withdrawal request."}), 409
-    resignation.withdrawal_previous_status = resignation.status
-    resignation.withdrawal_previous_stage = stage
-    resignation.withdrawal_approver_id = approver_id
-    resignation.withdrawal_approver_role = approver_role
-    resignation.status = "withdrawal_pending"
-    resignation.current_stage = "withdrawal"
-    _event(resignation, actor.id, "withdrawal_requested", stage="employee",
-           details={"previous_stage": stage})
-    try:
-        db.session.commit()
-    except SQLAlchemyError:
-        db.session.rollback()
-        current_app.logger.exception("Resignation withdrawal request could not be saved.")
-        return jsonify({"message": "Could not submit the withdrawal request. Please try again."}), 500
-    recipients = [approver_id] if approver_id else _stage_recipients(
-        resignation,
-        "finance" if approver_role == "finance"
-        else "super_admin" if approver_role == "super_admin"
-        else "hr",
-    )
-    _notify(
-        resignation,
-        recipients,
-        "Withdrawal approval required",
-        "An employee requested withdrawal of a resignation.",
-    )
-    return jsonify(_serialize(resignation, include_history=True)), 201
-
-
 @bp.post("/<int:resignation_id>/withdrawal-decision")
 @jwt_required()
 def decide_withdrawal(resignation_id):
@@ -1362,12 +1307,14 @@ def decide_withdrawal(resignation_id):
     payload = request.get_json(silent=True) or {}
     decision = payload.get("decision")
     comment = (payload.get("comment") or "").strip() or None
+
     if decision not in {"approve", "reject"}:
         return jsonify({"message": "Decision must be approve or reject."}), 400
     if decision == "reject" and not comment:
         return jsonify({"message": "A comment is required when rejecting a withdrawal."}), 400
     if resignation.status != "withdrawal_pending" or actor.id == resignation.employee_id:
         return jsonify({"message": "You are not the assigned approver for this withdrawal."}), 403
+
     assigned = resignation.withdrawal_approver_id == actor.id
     if resignation.withdrawal_approver_role == "hr":
         assigned = actor.role in HR_ROLES
@@ -1375,10 +1322,13 @@ def decide_withdrawal(resignation_id):
         assigned = actor.role in FINANCE_ROLES
     elif resignation.withdrawal_approver_role == "super_admin":
         assigned = actor.role == SUPER_ADMIN and actor.id != resignation.employee_id
+
     if actor.role == SUPER_ADMIN and actor.id != resignation.employee_id:
         assigned = True
+
     if not assigned:
         return jsonify({"message": "You are not the assigned approver for this withdrawal."}), 403
+
     if decision == "approve":
         resignation.status = "withdrawn"
         resignation.current_stage = "completed"
@@ -1397,12 +1347,23 @@ def decide_withdrawal(resignation_id):
         _set_stage(resignation, previous_stage)
         resignation.status = resignation.withdrawal_previous_status
         employee = db.session.get(User, resignation.employee_id)
-        has_approved_dates = bool(resignation.approved_last_working_date and resignation.dates_approved_at)
-        employee.employment_status = "notice_period" if has_approved_dates else "resignation_pending"
-        employee.last_working_day = resignation.approved_last_working_date if has_approved_dates else None
-        employee.notice_period_days = resignation.notice_period_days if has_approved_dates else None
-        employee.resignation_decision = "accepted" if has_approved_dates else None
+        has_approved_dates = bool(
+            resignation.approved_last_working_date and resignation.dates_approved_at
+        )
+        employee.employment_status = (
+            "notice_period" if has_approved_dates else "resignation_pending"
+        )
+        employee.last_working_day = (
+            resignation.approved_last_working_date if has_approved_dates else None
+        )
+        employee.notice_period_days = (
+            resignation.notice_period_days if has_approved_dates else None
+        )
+        employee.resignation_decision = (
+            "accepted" if has_approved_dates else None
+        )
         _event(resignation, actor.id, "withdrawal_rejected", comment, stage="withdrawal")
+
     resignation.withdrawal_approver_id = None
     resignation.withdrawal_approver_role = None
     try:
@@ -1410,9 +1371,16 @@ def decide_withdrawal(resignation_id):
     except SQLAlchemyError:
         db.session.rollback()
         current_app.logger.exception("Resignation withdrawal decision could not be saved.")
-        return jsonify({"message": "Could not save the withdrawal decision. Please try again."}), 500
-    _notify(resignation, [resignation.employee_id], "Withdrawal decision",
-            f"Your withdrawal request was {decision}d.")
+        return jsonify({
+            "message": "Could not save the withdrawal decision. Please try again."
+        }), 500
+
+    _notify(
+        resignation,
+        [resignation.employee_id],
+        "Withdrawal decision",
+        f"Your withdrawal request was {decision}d.",
+    )
     if decision == "reject":
         _notify_stage(resignation)
     return jsonify(_serialize(resignation, include_history=True))

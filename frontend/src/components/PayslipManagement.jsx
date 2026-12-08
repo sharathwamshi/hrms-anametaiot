@@ -7,6 +7,7 @@ import Loader from "./Loader";
 import PayslipDetailModal from "./PayslipDetailModal";
 import { numberToWordsInr } from "../utils/numberToWords";
 import { PAYROLL_COMPANIES, PAYROLL_COMPANY_LABELS } from "../config/companies";
+import SmartTable from "./SmartTable";
 
 const MONTHS = ["January", "February", "March", "April", "May", "June", "July", "August", "September", "October", "November", "December"];
 const EMPLOYEE_CATEGORIES = [
@@ -42,6 +43,20 @@ const COMPONENT_PERCENTAGE_ALIASES = {
   pf: "employee pf",
   "employer provident fund": "employer pf",
 };
+const COMPONENT_YTD_ALIASES = {
+  "basic pay": "basic salary",
+  hra: "hra",
+  "house rent allowance": "hra",
+  "other earnings": "other allowance",
+  pf: "employee pf",
+  "provident fund": "employee pf",
+  "provident fund (pf)": "employee pf",
+  "employee provident fund": "employee pf",
+  esi: "employee esi",
+  "employee state insurance": "employee esi",
+  "employee state insurance (esi)": "employee esi",
+  "income tax (tds)": "tds",
+};
 
 function componentPercentage(employeeInfo, componentName) {
   const componentKey = String(componentName || "").trim().toLowerCase().replace(/\s+/g, " ");
@@ -51,6 +66,11 @@ function componentPercentage(employeeInfo, componentName) {
   return `${Number(rate.percentage)}% of ${rate.basis}`;
 }
 
+function canonicalComponentName(name) {
+  const componentKey = String(name || "").trim().toLowerCase().replace(/\s+/g, " ");
+  return COMPONENT_YTD_ALIASES[componentKey] || componentKey;
+}
+
 function emptyDraft(month, year) {
   return {
     id: null, user_id: "", month, year, company_name: PAYROLL_COMPANIES[1],
@@ -58,6 +78,8 @@ function emptyDraft(month, year) {
     days_present: 0, lop_days: 0,
     earnings: emptyComponents(EARNING_DEFAULTS),
     deductions: emptyComponents(DEDUCTION_DEFAULTS),
+    ytd_component_totals: null,
+    ytd_period: null,
   };
 }
 
@@ -263,6 +285,38 @@ export default function PayslipManagement({
   }, [isEditor, payslipId, location.state, defaultMonth, defaultYear]);
 
   useEffect(() => {
+    if (!isEditor || !draft?.user_id || !draft.month || !draft.year) return undefined;
+    const userId = Number(draft.user_id);
+    const selectedMonth = Number(draft.month);
+    const selectedYear = Number(draft.year);
+    const periodKey = `${userId}:${selectedMonth}:${selectedYear}`;
+    let active = true;
+    client.get(`/payroll/people/${userId}/component-ytd`, {
+      params: { month: selectedMonth, year: selectedYear },
+    })
+      .then(({ data }) => {
+        if (!active) return;
+        setDraft((current) => {
+          if (
+            !current
+            || Number(current.user_id) !== userId
+            || Number(current.month) !== selectedMonth
+            || Number(current.year) !== selectedYear
+          ) return current;
+          return {
+            ...current,
+            ytd_component_totals: data,
+            ytd_period: periodKey,
+          };
+        });
+      })
+      .catch((err) => {
+        if (active) setError(err?.response?.data?.message || "Could not load year-to-date payroll totals.");
+      });
+    return () => { active = false; };
+  }, [isEditor, draft?.user_id, draft?.month, draft?.year, draft?.id]);
+
+  useEffect(() => {
     let active = true;
     if (!isEditor || !company || employeeSearch.trim().length < 2) {
       setEmployees([]);
@@ -304,6 +358,14 @@ export default function PayslipManagement({
   const deductions = useMemo(
     () => (draft?.deductions || []).reduce((total, item) => total + Number(item.amount || 0), 0),
     [draft],
+  );
+  const currentYtdPeriod = draft?.user_id && draft?.month && draft?.year
+    ? `${Number(draft.user_id)}:${Number(draft.month)}:${Number(draft.year)}`
+    : null;
+  const hasYtdTotals = Boolean(
+    currentYtdPeriod
+    && draft?.ytd_period === currentYtdPeriod
+    && draft?.ytd_component_totals,
   );
   const PageLayout = embedded ? "div" : AppLayout;
   const pageLayoutProps = embedded
@@ -451,14 +513,16 @@ export default function PayslipManagement({
     }
     const previewWindow = window.open("about:blank", "_blank");
     try {
-      const payload = {
-        ...draft,
+      const payload = { ...draft };
+      delete payload.ytd_component_totals;
+      delete payload.ytd_period;
+      Object.assign(payload, {
         user_id: Number(draft.user_id),
         month: Number(draft.month),
         year: Number(draft.year),
         earnings: draft.earnings.map((row) => ({ ...row, amount: Number(row.amount) })),
         deductions: draft.deductions.map((row) => ({ ...row, amount: Number(row.amount) })),
-      };
+      });
       if (!draft.id) payload.employee_category = employeeCategory;
       const { data } = await client.post("/payroll/preview", payload, { responseType: "blob" });
       const url = URL.createObjectURL(data);
@@ -518,8 +582,10 @@ export default function PayslipManagement({
       setError("Total deductions cannot exceed total earnings.");
       return;
     }
-    const payload = {
-      ...draft,
+    const payload = { ...draft };
+    delete payload.ytd_component_totals;
+    delete payload.ytd_period;
+    Object.assign(payload, {
       user_id: Number(draft.user_id),
       month: Number(draft.month),
       year: Number(draft.year),
@@ -529,7 +595,7 @@ export default function PayslipManagement({
       lop_days: Number(draft.lop_days),
       earnings: draft.earnings.map((row) => ({ ...row, amount: Number(row.amount) })),
       deductions: draft.deductions.map((row) => ({ ...row, amount: Number(row.amount) })),
-    };
+    });
     if (!draft.id) payload.employee_category = employeeCategory;
     setSaving(true);
     try {
@@ -543,7 +609,11 @@ export default function PayslipManagement({
         savedId = data.id;
         savedPayslip = data;
       }
-      if (savedPayslip) setDraft(savedPayslip);
+      if (savedPayslip) setDraft((current) => ({
+        ...savedPayslip,
+        ytd_component_totals: current?.ytd_component_totals ?? null,
+        ytd_period: current?.ytd_period ?? null,
+      }));
       if (publishAfterSave && savedId) {
         await client.post(`/payroll/payslips/${savedId}/publish`);
         returnFromEditor();
@@ -973,6 +1043,12 @@ export default function PayslipManagement({
                   ].map(([field, label, total]) => (
                     <section className="payslip-editor-section" key={field}>
                       <div className="card-title-row"><h3>{label}</h3><button type="button" className="btn btn-sm btn-outline" onClick={() => addComponent(field)}>+ Add component</button></div>
+                      <div className="payslip-component-row payslip-component-row--ytd payslip-component-header" aria-hidden="true">
+                        <span>Component</span>
+                        <span>Current</span>
+                        <span>YTD</span>
+                        <span />
+                      </div>
                       {draft[field].map((item, index) => ({ item, index }))
                         .filter(({ item }) => field !== "earnings" || !isArrearsComponent(item))
                         .map(({ item, index }) => {
@@ -981,8 +1057,12 @@ export default function PayslipManagement({
                           const rateDescription = componentPercentage(draft.employee_info, item.name);
                           const isEmployerPf = field === "deductions"
                             && item.name.trim().toLowerCase() === "employer pf";
+                          const ytdBase = draft?.ytd_component_totals?.[field]?.[
+                            canonicalComponentName(item.name)
+                          ] || 0;
+                          const ytdAmount = Number(ytdBase) + Number(item.amount || 0);
                           return (
-                            <div className="payslip-component-row" key={`${field}-${index}`}>
+                            <div className="payslip-component-row payslip-component-row--ytd" key={`${field}-${index}`}>
                               <input
                                 aria-label={`${label} component name`}
                                 value={item.name}
@@ -991,24 +1071,23 @@ export default function PayslipManagement({
                                 placeholder="Component name"
                               />
                               <div className="payslip-component-amount">
-                                {isEmployerPf ? (
-                                  <span className="muted">{rateDescription || "Employer PF rate not configured"}</span>
-                                ) : (
-                                  <input
-                                    aria-label={`${label} amount`}
-                                    type="number"
-                                    min="0"
-                                    step="0.01"
-                                    value={item.amount}
-                                    readOnly={isAbsentDeduction}
-                                    onChange={(event) => setComponent(field, index, "amount", event.target.value)}
-                                  />
-                                )}
-                                {rateDescription && !isEmployerPf && (
+                                <input
+                                  aria-label={`${label} amount`}
+                                  type="number"
+                                  min="0"
+                                  step="0.01"
+                                  value={item.amount}
+                                  readOnly={isAbsentDeduction}
+                                  onChange={(event) => setComponent(field, index, "amount", event.target.value)}
+                                />
+                                {rateDescription && (
                                   <small className="payslip-component-rate">
-                                    Configured rate: {rateDescription}
+                                    {isEmployerPf ? rateDescription : `Configured rate: ${rateDescription}`}
                                   </small>
                                 )}
+                              </div>
+                              <div className="payslip-component-ytd">
+                                {hasYtdTotals ? `₹${amount(ytdAmount)}` : "—"}
                               </div>
                               {isAbsentDeduction ? (
                                 <button
@@ -1297,7 +1376,7 @@ export default function PayslipManagement({
             </div>}
             {loading ? <Loader /> : (
               <div className="table-wrap">
-                <table className="data-table">
+                <SmartTable className="data-table" paginate={false} searchable={false} exportName="Payslips">
                   <thead>
                     <tr>
                       {!simple && <th>
@@ -1408,7 +1487,7 @@ export default function PayslipManagement({
                       );
                     })}
                   </tbody>
-                </table>
+                </SmartTable>
               </div>
             )}
           </section>
@@ -1436,7 +1515,12 @@ export default function PayslipManagement({
                               {row[field].map((item, index) => (
                                 <div className="payslip-component-row" key={`${row.user_id}-${field}-${index}`}>
                                   <input aria-label={`${label} name`} value={item.name} onChange={(event) => updateBatchComponent(row.user_id, field, index, "name", event.target.value)} />
-                                  <input aria-label={`${label} amount`} type="number" min="0" step="0.01" value={item.amount} onChange={(event) => updateBatchComponent(row.user_id, field, index, "amount", event.target.value)} />
+                                  <div className="payslip-component-amount">
+                                    <input aria-label={`${label} amount`} type="number" min="0" step="0.01" value={item.amount} onChange={(event) => updateBatchComponent(row.user_id, field, index, "amount", event.target.value)} />
+                                    {field === "deductions" && item.name.trim().toLowerCase() === "employer pf" && componentPercentage(row.employee_info, item.name) && (
+                                      <small className="payslip-component-rate">{componentPercentage(row.employee_info, item.name)}</small>
+                                    )}
+                                  </div>
                                 </div>
                               ))}
                             </div>
@@ -1503,7 +1587,7 @@ export default function PayslipManagement({
               <button className="btn btn-sm btn-outline" onClick={() => setRevisionHistory(null)}>Close</button>
             </div>
             <div className="table-wrap">
-              <table className="data-table">
+              <SmartTable className="data-table" plain exportName="Payslip_Revisions">
                 <thead><tr><th>Revision</th><th>Action</th><th>Created</th><th>Gross</th><th>Deductions</th><th>Net Pay</th><th>PDF</th></tr></thead>
                 <tbody>
                   {revisionHistory.revisions.map((revision) => (
@@ -1523,7 +1607,7 @@ export default function PayslipManagement({
                   ))}
                   {revisionHistory.revisions.length === 0 && <tr className="empty-row"><td colSpan={7}>No revisions recorded.</td></tr>}
                 </tbody>
-              </table>
+              </SmartTable>
             </div>
           </div>
         </div>

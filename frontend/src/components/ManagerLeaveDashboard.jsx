@@ -4,6 +4,7 @@ import Badge from "./Badge";
 import Loader from "./Loader";
 import StatCard from "./StatCard";
 import LeaveReasonPreview from "./LeaveReasonPreview";
+import SmartTable from "./SmartTable";
 
 const EMPTY_FILTERS = {
   employee_id: "",
@@ -390,7 +391,7 @@ export default function ManagerLeaveDashboard() {
               <div className="muted">No employees are assigned to your team.</div>
             ) : (
               <div className="table-wrap">
-                <table className="data-table">
+                <SmartTable className="data-table">
                   <thead>
                     <tr>
                       <th>{balanceSortButton("employee_name", "Employee")}</th>
@@ -404,7 +405,7 @@ export default function ManagerLeaveDashboard() {
                   </thead>
                   <tbody>
                     {!balanceRows.length && <tr className="empty-row"><td colSpan={7}>No employee leave balances to show.</td></tr>}
-                    {pageBalances.map((row) => (
+                    {sortedBalanceRows.map((row) => (
                       <tr key={`${row.employee_id}-${row.leave_type}`}>
                         <td>{row.employee_name}</td>
                         <td>{row.employee_code}</td>
@@ -424,21 +425,7 @@ export default function ManagerLeaveDashboard() {
                       </tr>
                     ))}
                   </tbody>
-                </table>
-              </div>
-            )}
-            {!!balanceRows.length && (
-              <div className="table-pagination">
-                <span>{`Showing ${balancePageSize === 0 ? 1 : (balancePage - 1) * balancePageSize + 1}–${balancePageSize === 0 ? sortedBalanceRows.length : Math.min(balancePage * balancePageSize, sortedBalanceRows.length)} of ${sortedBalanceRows.length}`}</span>
-                <label>Rows per page
-                  <select value={balancePageSize} onChange={(event) => { setBalancePageSize(Number(event.target.value)); setBalancePage(1); }}>
-                    {[10, 25, 50].map((size) => <option key={size} value={size}>{size}</option>)}
-                    <option value={0}>Show All</option>
-                  </select>
-                </label>
-                <button type="button" className="btn btn-sm btn-outline" disabled={balancePage <= 1 || balancePageSize === 0} onClick={() => setBalancePage((current) => current - 1)}>Previous</button>
-                <span>Page {balancePageSize === 0 ? 1 : Math.min(balancePage, balancePageCount)} of {balancePageCount}</span>
-                <button type="button" className="btn btn-sm btn-outline" disabled={balancePage >= balancePageCount || balancePageSize === 0} onClick={() => setBalancePage((current) => current + 1)}>Next</button>
+                </SmartTable>
               </div>
             )}
           </div>
@@ -495,7 +482,7 @@ export default function ManagerLeaveDashboard() {
               </div>
             </form>
             <div className="table-wrap manager-leave-table-wrap">
-              <table className={`data-table manager-leave-table${hasActionRequests ? " has-actions" : " no-actions"}`}>
+              <SmartTable className={`data-table manager-leave-table${hasActionRequests ? " has-actions" : " no-actions"}`}>
                 <colgroup>
                   <col className="manager-leave-col-employee" />
                   <col className="manager-leave-col-id" />
@@ -513,7 +500,7 @@ export default function ManagerLeaveDashboard() {
                 </thead>
                 <tbody>
                   {!requests.length && <tr className="empty-row"><td colSpan={hasActionRequests ? 10 : 9}>No team leave requests match these filters.</td></tr>}
-                  {pageRequests.map((request) => (
+                  {sortedRequests.map((request) => (
                     <tr key={request.id}>
                       <td>{request.employee_name}</td>
                       <td>{request.employee_code}</td>
@@ -556,19 +543,7 @@ export default function ManagerLeaveDashboard() {
                     </tr>
                   ))}
                 </tbody>
-              </table>
-            </div>
-            <div className="table-pagination">
-              <span>{sortedRequests.length ? `Showing ${pageSize === 0 ? 1 : (page - 1) * pageSize + 1}–${pageSize === 0 ? sortedRequests.length : Math.min(page * pageSize, sortedRequests.length)} of ${sortedRequests.length}` : "0 requests"}</span>
-              <label>Rows per page
-                <select value={pageSize} onChange={(event) => { setPageSize(Number(event.target.value)); setPage(1); }}>
-                  {[10, 25, 50].map((size) => <option key={size} value={size}>{size}</option>)}
-                  <option value={0}>Show All</option>
-                </select>
-              </label>
-              <button type="button" className="btn btn-sm btn-outline" disabled={page <= 1 || pageSize === 0} onClick={() => setPage((current) => current - 1)}>Previous</button>
-              <span>Page {pageSize === 0 ? 1 : Math.min(page, pageCount)} of {pageCount}</span>
-              <button type="button" className="btn btn-sm btn-outline" disabled={page >= pageCount || pageSize === 0} onClick={() => setPage((current) => current + 1)}>Next</button>
+              </SmartTable>
             </div>
           </div>
         </>

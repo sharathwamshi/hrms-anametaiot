@@ -1,8 +1,13 @@
 # AnametaIOT HRMS
 **Powered by +veGroww**
 
-A production-structured HRMS built for 7 roles: **Manager, Contract Employee, HR Operations,
-Finance & Accounts, Operations, HR Recruiter, Employee**.
+A production-structured HRMS built for 8 roles: **Super Admin, Manager, Contract Employee,
+HR Operations, Finance & Accounts, Operations, HR Recruiter, Employee**.
+
+**Super Admin** is the platform superuser. It can open every module and every record, in any
+status, and it has its own **Admin Console** (`/admin`). See
+[Super Admin & Admin Console](#super-admin--admin-console) below and `SUPER_ADMIN_BUILD.md`
+for the release notes.
 
 Every person in the system is fundamentally an employee — HR Operations, Recruiters, and
 Managers are all employees too, just with additional capabilities layered on their base
@@ -13,12 +18,193 @@ and manage anyone, anywhere in the org.
 
 Stack: **Flask (REST API) + React (Vite) + MySQL**.
 
+**Quick links:** [Run locally](#run-locally-windows) · [Push your changes](#push-your-changes) ·
+[Deploy / update the Ubuntu server](#deploy--update-the-ubuntu-server) · [Super Admin](#super-admin--admin-console)
+
 > Note on Contract Employees: their scope is intentionally narrow — they manage their own
 > **Documents** and check their **Payroll**, that's it. No attendance, no leave, no recruitment
 > access. This is enforced both in the UI (nav only shows Documents/Payroll/Profile) and
 > server-side (`/api/leave/apply` returns 403 for this role).
 >
 > Every other role gets Clock In / Clock Out (enforced server-side on `/api/attendance/*`).
+
+---
+
+## Run locally (Windows)
+
+You need Python 3.12, Node 18+ and MySQL (XAMPP is fine).
+
+**1. Database**
+
+- **New database:** after step 2 below (venv and `.env` ready), run `python reset_db.py` from
+  `backend/`. It creates `anametaiot_hrms`, builds every table from the current models and
+  loads the demo data. **It drops the database first, so never run it against data you need.**
+- **Existing database (keep your data):** in phpMyAdmin, open `anametaiot_hrms` → **Import**,
+  and import each `backend/migration_*.sql` you have not imported yet. For this release that
+  is **`migration_super_admin_console.sql`**. Every migration is safe to re-run and only adds
+  columns and tables.
+
+**2. Backend** (terminal 1)
+
+```powershell
+cd backend
+python -m venv venv
+.\venv\Scripts\activate
+pip install -r requirements.txt
+copy .env.example .env          # then set DB_PASSWORD, SECRET_KEY, JWT_SECRET_KEY
+python run.py                   # http://localhost:5174
+```
+
+**3. Frontend** (terminal 2)
+
+```powershell
+cd frontend
+copy .env.example .env
+npm install
+npm run dev                     # http://localhost:5173 (proxies /api and /static to :5174)
+```
+
+**4. Sign in.** The demo logins are listed in the next section. To create a Super Admin,
+import `backend/create_super_admin.sql`. It signs in as `superadmin@yourcompany.com` /
+`ChangeMe@123`; edit the email first if you want, and change the password after the first
+sign-in. Another option is to run `UPDATE users SET role='super_admin' WHERE email='you@company.com';`.
+
+**5. Tests**
+
+```powershell
+cd backend;  python tests\test_super_admin_console.py   # 59 checks
+cd frontend; npm test
+```
+
+## Push your changes
+
+The repository must be **private**: it holds employee data structures, and earlier commits
+contained real payslip PDFs. Before the first push of this release, run `cleanup_repo.ps1`
+once. It stops tracking the committed PDFs and the `venv312` folder.
+
+```powershell
+git status                       # review what changed
+git add -A
+git commit -m "Describe the change"
+git push origin main
+```
+
+Never commit `.env`, anything under `backend/app/static/uploads/` or `private_uploads/`, or a
+virtualenv; `.gitignore` already excludes them.
+
+## Deploy / update the Ubuntu server
+
+The live site, `hrms.anametaiot.com`, is the React build served by Nginx, with `/api` and
+`/static` proxied to Gunicorn running `backend/run:app`. Replace `/var/www/hrms-anametaiot`
+and the service name `hrms` below with your real values. These commands find them:
+
+```bash
+sudo systemctl list-units --type=service | grep -iE "hrms|gunicorn"   # service name
+sudo ss -ltnp | grep -E ":5000|:5174"                                 # backend port
+grep -rn "hrms.anametaiot.com" /etc/nginx/sites-enabled/              # nginx site file (root + proxy_pass)
+```
+
+**Every update, in this order:**
+
+```bash
+# 1. Back up the database
+mysqldump -u <db_user> -p anametaiot_hrms > ~/hrms_backup_$(date +%F_%H%M).sql
+
+# 2. Get the code
+cd /var/www/hrms-anametaiot
+git status                        # must be clean; stop if the server has local edits
+git pull origin main
+
+# 3. Database migrations BEFORE restarting (phpMyAdmin Import works too)
+mysql -u <db_user> -p anametaiot_hrms < backend/migration_super_admin_console.sql
+
+# 4. Backend
+cd backend && source venv/bin/activate
+pip install -r requirements.txt
+sudo systemctl restart hrms
+curl -s http://127.0.0.1:5000/api/health         # use your port
+
+# 5. Frontend
+cd ../frontend
+npm install
+npm run build                                     # -> frontend/dist
+# only if nginx "root" is NOT frontend/dist:  sudo rsync -a --delete dist/ <nginx-root>/
+sudo nginx -t && sudo systemctl reload nginx
+```
+
+**If it fails:** `sudo journalctl -u hrms -n 100 --no-pager` shows the backend error. To roll
+back, run `git checkout <previous-commit>`, restart the service and rebuild the frontend. The
+database migrations are additive, so the old code keeps working on the new schema.
+
+**First-time server setup (Gunicorn as a service):**
+
+```ini
+# /etc/systemd/system/hrms.service
+[Unit]
+Description=HRMS backend
+After=network.target mysql.service
+
+[Service]
+User=www-data
+WorkingDirectory=/var/www/hrms-anametaiot/backend
+EnvironmentFile=/var/www/hrms-anametaiot/backend/.env
+ExecStart=/var/www/hrms-anametaiot/backend/venv/bin/gunicorn -w 4 -b 127.0.0.1:5000 run:app
+Restart=always
+
+[Install]
+WantedBy=multi-user.target
+```
+
+```bash
+sudo systemctl daemon-reload && sudo systemctl enable --now hrms
+```
+
+Nginx: serve `frontend/dist` with `try_files $uri /index.html;`, and proxy **both** `/api/`
+and `/static/` to `http://127.0.0.1:5000`. Uploaded resumes, documents and job-post images are
+served from `/static/uploads/...`. Set a long random `INTERNAL_TASK_SECRET` in `.env` for the
+cron jobs described further down.
+
+## Super Admin & Admin Console
+
+- **Full access:** Super Admin passes every role check, in the API (`roles_required`) and in the UI
+  (`ProtectedRoute`, `hasRole`). The sidebar shows all 15 modules plus **Admin Console**.
+- **Nothing waits on approval:**
+  - Super Admin sees records in every status, including draft and unpublished payslips.
+  - Offers have **Approve & send**, and vendor invoices have **Approve & mark paid**.
+  - Super Admin's own job posts are approved when they are created.
+  - Super Admin can decide their own leave and correct their own attendance (audited).
+  - The approval chain for every other role is unchanged.
+- **Every table** uses `SmartTable` (`frontend/src/components/SmartTable.jsx`):
+  - search over all rows;
+  - sorting that understands numbers, ₹ amounts and dates (shift-click adds a second sort);
+  - 10/25/50/100/All rows per page;
+  - text that wraps inside cells, with the header fixed while scrolling;
+  - a column picker and a mobile card layout;
+  - **Export view / Export all** as .xlsx.
+
+  For a new table, write `<SmartTable className="data-table">` in place of `<table>`. Add
+  `plain` for editor tables that contain inputs.
+- **Admin Console tabs:**
+  - Command Centre;
+  - Approvals Inbox;
+  - Users & Access: role changes, delegated permissions, password reset, unlock, sign out
+    everywhere, bulk actions, and read-only **View as**;
+  - Roles & Permissions matrix;
+  - Audit Log;
+  - Organisation & Policies;
+  - Settings & Security: the 2FA setup, the Super Admin limit and the lockout rules;
+  - System Health.
+- **Guard rails:**
+  - The last Super Admin can't be demoted or removed, and at most 3 can exist (configurable).
+  - Granting Super Admin, bulk deactivation and "sign out everyone" ask for your password
+    again.
+  - Role changes and sign-outs apply immediately (`users.token_version`).
+  - An account locks after 5 failed sign-ins.
+  - Optional authenticator-app 2FA, which can be made mandatory for Super Admins.
+  - Every write and download is recorded in `audit_logs`.
+- **Schema:** `backend/migration_super_admin_console.sql`. It adds 6 `users` columns plus the
+  `audit_logs`, `org_settings` and `impersonation_sessions` tables.
+- **API:** `/api/admin/*` (Super Admin only) and `/api/auth/2fa/*`.
 
 ---
 
@@ -112,6 +298,11 @@ placeholders can be configured with `ANA_META_IOT_ADDRESS`, `ACKNOWLEDGER_FIRST_
 and `VKALPA_INNOVATIONS_ADDRESS`. Template arrears are limited to one selected employee and
 payroll month. The application does not run these migrations automatically.
 
+For employee self-service location, apply
+`backend/migration_employee_profile_details.sql` before deploying the updated application.
+The existing `migration_payslip_management.sql` adds the PAN, bank account name/number,
+and employment category columns used by employee profiles and onboarding.
+
 ## 2. Backend (Flask API)
 
 ```bash
@@ -121,7 +312,7 @@ pip install -r requirements.txt
 
 cp .env.example .env              # already defaults to root / no password / localhost
 python seed.py                    # creates tables (if not already) + 1 demo user per role
-python run.py                     # runs on http://localhost:5000
+python run.py                     # runs on http://localhost:5174
 ```
 
 `seed.py` also loads a ready-to-use **100-question Java mock test template** (see
@@ -135,6 +326,7 @@ role to see their own scope:
 
 | Role | Email |
 |---|---|
+| Super Admin | create with `create_super_admin.sql` (see "Run locally") |
 | Manager | manager@anametaiot.com |
 | Contract Employee | contract@anametaiot.com |
 | HR Operations | hrops@anametaiot.com |
@@ -163,7 +355,7 @@ fallback. Nothing breaks or needs code changes if you leave them blank:
 cd frontend
 cp .env.example .env
 npm install
-npm run dev                       # runs on http://localhost:5173, proxies /api to :5000
+npm run dev                       # runs on http://localhost:5173, proxies /api to :5174
 ```
 
 Open `http://localhost:5173` and sign in with any demo login above.
@@ -187,6 +379,7 @@ those links will 404 against the frontend host instead of reaching Flask.
 
 ```bash
 cd backend
+python tests/test_super_admin_console.py
 python tests/test_recruiter_features.py
 python tests/test_leave_requests.py
 ```

@@ -27,6 +27,7 @@ import {
   parseDateKey,
 } from "../utils/attendanceDashboard";
 import { fmtTime, localDateStr, setCompanyTimezone } from "../utils/attendanceTime";
+import SmartTable from "./SmartTable";
 
 const inputStyle = { border: "1px solid var(--color-border)", borderRadius: 8, padding: "8px 10px", background: "#fff" };
 const todayKey = () => localDateStr();
@@ -219,7 +220,7 @@ function AttendanceRecordsTable({ employee, dates, holidays, title = "My Attenda
     <div className="card">
       <div className="card-title-row"><h3>{title}</h3><span className="muted" style={{ fontSize: 12 }}>{rows.length} date(s)</span></div>
       <div className="table-wrap">
-        <table className="data-table">
+        <SmartTable className="data-table">
           <thead><tr><th>Date</th><th>Day</th><th>Check-in</th><th>Check-out</th><th>Status</th></tr></thead>
           <tbody>
             {rows.length === 0 && <tr className="empty-row"><td colSpan={5}>No attendance records are available for this period.</td></tr>}
@@ -233,7 +234,7 @@ function AttendanceRecordsTable({ employee, dates, holidays, title = "My Attenda
               </tr>
             ))}
           </tbody>
-        </table>
+        </SmartTable>
       </div>
     </div>
   );
@@ -368,7 +369,7 @@ function TeamAttendanceTable({ employees, dates, holidays, policy, selectedDate,
     <div className="card">
       <div className="card-title-row"><div><h3>Employee Attendance Details</h3><div className="muted" style={{ fontSize: 12, marginTop: 3 }}>Select an employee for attendance records within the selected date range</div></div></div>
       <div className="table-wrap">
-        <table className="data-table">
+        <SmartTable className="data-table">
           <thead><tr><th>Employee</th><th>Team</th><th>Avg. Check-In</th><th>Avg. Check-Out</th><th>On-Time In</th><th>On-Time Out</th><th>Status</th><th></th></tr></thead>
           <tbody>
             {rows.length === 0 && <tr className="empty-row"><td colSpan={8}>No employees match these filters.</td></tr>}
@@ -385,7 +386,7 @@ function TeamAttendanceTable({ employees, dates, holidays, policy, selectedDate,
               </tr>
             ))}
           </tbody>
-        </table>
+        </SmartTable>
       </div>
     </div>
   );
@@ -408,7 +409,7 @@ function TeamSummaryTable({ employees, dates, holidays, policy }) {
     <div className="card">
       <div className="card-title-row"><h3>Team-Wise Attendance</h3></div>
       <div className="table-wrap dashboard-team-summary-wrap">
-        <table className="data-table dashboard-team-summary-table">
+        <SmartTable className="data-table dashboard-team-summary-table">
           <colgroup>
             <col className="dashboard-team-summary-name" />
             <col className="dashboard-team-summary-count" />
@@ -429,7 +430,7 @@ function TeamSummaryTable({ employees, dates, holidays, policy }) {
               );
             })}
           </tbody>
-        </table>
+        </SmartTable>
       </div>
     </div>
   );

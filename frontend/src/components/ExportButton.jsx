@@ -26,6 +26,13 @@ export default function ExportButton({ url, params, filename = "Export", title, 
         const host = ref.current?.closest(".card") || ref.current?.closest(".modal-box") || ref.current?.closest(".page-content");
         const table = host?.querySelector("table");
         if (!table) throw new Error("There is no table here to export.");
+        if (typeof table.__smartExport === "function") {
+          // SmartTable: export every row matching its search/sort, across all pages.
+          const data = table.__smartExport();
+          if (!data.rows.length) throw new Error("There is nothing to export yet.");
+          await downloadFilePost("/export/table", { filename: name, sheet: filename.slice(0, 31), title: title || filename, ...data }, name);
+          return;
+        }
         const headers = [...table.querySelectorAll("thead th")].map((th) => th.innerText.trim());
         const keep = headers.map((h) => h !== "");               // drop blank "action" columns
         const rows = [...table.querySelectorAll("tbody tr")]

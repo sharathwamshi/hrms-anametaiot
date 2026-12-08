@@ -19,8 +19,8 @@ export default function CandidateDetailModal({ candidateId, onClose, onChanged }
   const [noteText, setNoteText] = useState("");
   const [copiedAssignmentId, setCopiedAssignmentId] = useState(null);
 
-  const canRecruit = [ROLES.HR_RECRUITER, ROLES.HR_OPERATIONS].includes(user.role);
-  const canApprove = [ROLES.MANAGER, ROLES.HR_OPERATIONS].includes(user.role);
+  const canRecruit = [ROLES.HR_RECRUITER, ROLES.HR_OPERATIONS, ROLES.SUPER_ADMIN].includes(user.role);
+  const canApprove = [ROLES.MANAGER, ROLES.HR_OPERATIONS, ROLES.SUPER_ADMIN].includes(user.role);
 
   const loadAll = useCallback(async () => {
     setLoading(true);

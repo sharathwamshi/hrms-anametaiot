@@ -3,6 +3,7 @@ import client from "../api/client";
 import AppLayout from "../components/AppLayout";
 import Badge from "../components/Badge";
 import Loader from "../components/Loader";
+import SmartTable from "../components/SmartTable";
 
 export default function Assets() {
   const [assets, setAssets] = useState([]);
@@ -54,7 +55,7 @@ export default function Assets() {
         </div>
         {loading ? <Loader /> : (
           <div className="table-wrap">
-            <table className="data-table">
+            <SmartTable className="data-table">
               <thead>
                 <tr><th>Tag</th><th>Category</th><th>Description</th><th>Assigned To</th><th>Status</th><th>Action</th></tr>
               </thead>
@@ -77,7 +78,7 @@ export default function Assets() {
                   </tr>
                 ))}
               </tbody>
-            </table>
+            </SmartTable>
           </div>
         )}
       </div>

@@ -10,10 +10,11 @@ import SalaryStructuresWorkspace from "../components/SalaryStructuresWorkspace";
 import { useAuth } from "../context/AuthContext";
 import { PAYROLL_MANAGEMENT_ROLES, ROLES, ROLE_LABELS } from "../config/roles";
 import { PAYROLL_COMPANY_LABELS } from "../config/companies";
+import SmartTable from "../components/SmartTable";
 
 const PAYROLL_ADMIN_ROLES = PAYROLL_MANAGEMENT_ROLES;
 const SALARY_STRUCTURE_ROLES = PAYROLL_MANAGEMENT_ROLES;
-const CTC_MANAGEMENT_ROLES = [ROLES.MANAGER, ROLES.FINANCE_ACCOUNTS, ROLES.OPERATIONS];
+const CTC_MANAGEMENT_ROLES = [ROLES.MANAGER, ROLES.FINANCE_ACCOUNTS, ROLES.OPERATIONS, ROLES.SUPER_ADMIN];
 const MONTH_NAMES = ["Jan","Feb","Mar","Apr","May","Jun","Jul","Aug","Sep","Oct","Nov","Dec"];
 const inputStyle = { border: "1px solid var(--color-border)", borderRadius: 6, padding: "8px 10px" };
 
@@ -229,7 +230,7 @@ export default function Payroll() {
               </div>
               {loading ? <Loader /> : (
                 <div className="table-wrap">
-                  <table className="data-table">
+                  <SmartTable className="data-table">
                     <thead><tr><th>Employee</th><th>Month</th><th>Present</th><th>LOP Days</th><th>Gross</th><th>Deductions</th><th>Net Pay</th><th>Status</th><th>Actions</th></tr></thead>
                     <tbody>
                       {allPayslips.filter((payslip) => ["published", "updated", "paid"].includes(payslip.status)).length === 0 && (
@@ -260,7 +261,7 @@ export default function Payroll() {
                         </tr>
                       ))}
                     </tbody>
-                  </table>
+                  </SmartTable>
                 </div>
               )}
             </div>
@@ -281,7 +282,7 @@ export default function Payroll() {
               <Loader />
             ) : (
               <div className="table-wrap">
-                <table className="data-table">
+                <SmartTable className="data-table">
                   <thead>
                     <tr>
                       {user.role !== ROLES.EMPLOYEE && <th>Employee</th>}
@@ -318,7 +319,7 @@ export default function Payroll() {
                       </tr>
                     ))}
                   </tbody>
-                </table>
+                </SmartTable>
               </div>
             )}
           </div>}

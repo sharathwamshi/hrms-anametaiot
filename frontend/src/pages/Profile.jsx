@@ -118,6 +118,7 @@ export default function Profile() {
         "full_name", "email", "phone", "date_of_birth", "gender",
         "residential_address", "permanent_address", "emergency_contact_name",
         "emergency_contact_relationship", "emergency_contact_phone",
+        "location", "pan", "bank_account_name", "bank_account_number",
       ];
       const payload = Object.fromEntries(editableFields.map((field) => [field, profile[field]]));
       const { data } = await client.patch("/profile/me", payload);
@@ -217,7 +218,7 @@ export default function Profile() {
           )}
         </div>
         <p className="muted" style={{ fontSize: 12.5 }}>
-          You can update your contact and personal details here. Employee number, role, designation, department, manager, and compensation remain HR-managed.
+          You can update your contact, identity, location, and bank details here. Employee number, role, designation, department, manager, and compensation remain HR-managed.
         </p>
         {profileError && <div className="login-error" role="alert">{profileError}</div>}
         {profileSuccess && <p className="muted" role="status">{profileSuccess}</p>}
@@ -269,6 +270,35 @@ export default function Profile() {
                 {editingProfile
                   ? <textarea rows={3} maxLength={2000} value={profile.permanent_address || ""} onChange={(event) => setProfile({ ...profile, permanent_address: event.target.value })} />
                   : <div className="profile-value">{profile.permanent_address || "—"}</div>}
+              </div>
+            </div>
+            <h4>Identity, location &amp; bank details</h4>
+            <div className="form-grid">
+              <div className="form-field">
+                  <label>Location</label>
+                  {editingProfile
+                    ? <input maxLength={120} value={profile.location || ""} onChange={(event) => setProfile({ ...profile, location: event.target.value })} />
+                    : <div className="profile-value">{profile.location || "—"}</div>}
+              </div>
+              <div className="form-field">
+                  <label>PAN</label>
+                  {editingProfile
+                    ? <input maxLength={10} autoCapitalize="characters" value={profile.pan || ""} onChange={(event) => setProfile({ ...profile, pan: event.target.value.toUpperCase() })} />
+                    : <div className="profile-value">{profile.pan || "—"}</div>}
+              </div>
+            </div>
+            <div className="form-grid">
+              <div className="form-field">
+                  <label>Bank account name</label>
+                  {editingProfile
+                    ? <input maxLength={150} value={profile.bank_account_name || ""} onChange={(event) => setProfile({ ...profile, bank_account_name: event.target.value })} />
+                    : <div className="profile-value">{profile.bank_account_name || "—"}</div>}
+              </div>
+              <div className="form-field">
+                  <label>Bank account number</label>
+                  {editingProfile
+                    ? <input type="text" maxLength={40} value={profile.bank_account_number || ""} onChange={(event) => setProfile({ ...profile, bank_account_number: event.target.value })} />
+                    : <div className="profile-value">{profile.bank_account_number || "—"}</div>}
               </div>
             </div>
             <h4>Emergency contact</h4>

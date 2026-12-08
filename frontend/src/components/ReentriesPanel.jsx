@@ -3,6 +3,7 @@ import client from "../api/client";
 import Loader from "./Loader";
 import ExportButton from "./ExportButton";
 import { fmtTime, localDateStr } from "../utils/attendanceTime";
+import SmartTable from "./SmartTable";
 
 const inputStyle = { border: "1px solid var(--color-border)", borderRadius: 6, padding: "8px 10px" };
 
@@ -42,7 +43,7 @@ export default function ReentriesPanel() {
             {data.by_person.slice(0, 2).map((p) => <div key={p.user.id}><b>{p.count}</b><span>{p.user.full_name}</span></div>)}
           </div>
           <div className="table-wrap">
-            <table className="data-table">
+            <SmartTable className="data-table">
               <thead><tr><th>Date</th><th>Employee</th><th>Check-in #</th><th>Checked out</th><th>Checked in again</th><th>Time away</th><th>Reason given</th><th>Where</th></tr></thead>
               <tbody>
                 {data.reentries.length === 0 && <tr className="empty-row"><td colSpan={8}>No one checked in again in this period.</td></tr>}
@@ -59,7 +60,7 @@ export default function ReentriesPanel() {
                   </tr>
                 ))}
               </tbody>
-            </table>
+            </SmartTable>
           </div>
         </>
       )}

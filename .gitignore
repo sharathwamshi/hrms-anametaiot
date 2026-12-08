@@ -96,3 +96,11 @@ htmlcov/
 *.sqlite
 *.sqlite3
 *.db
+# =========================
+# Uploaded / generated files (employee data — never commit)
+# =========================
+backend/venv*/
+backend/app/static/uploads/**
+!backend/app/static/uploads/**/.gitkeep
+app/private_uploads/
+app/static/uploads/**

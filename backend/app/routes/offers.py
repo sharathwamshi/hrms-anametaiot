@@ -1,18 +1,18 @@
 from datetime import datetime
 
 from flask import Blueprint, request, jsonify
-from flask_jwt_extended import jwt_required, get_jwt_identity
+from flask_jwt_extended import jwt_required, get_jwt_identity, get_jwt
 
 from app.extensions import db
 from app.models import Offer, Candidate
 from app.utils.security import roles_required
 from app.utils.audit import log_action
 from app.utils.permissions import role_or_permission_required
-from app.roles import RECRUITMENT_ROLES, MANAGER, HR_OPERATIONS
+from app.roles import RECRUITMENT_ROLES, MANAGER, HR_OPERATIONS, SUPER_ADMIN
 
 bp = Blueprint("offers", __name__, url_prefix="/api/offers")
 
-APPROVER_ROLES = (MANAGER, HR_OPERATIONS)
+APPROVER_ROLES = (MANAGER, HR_OPERATIONS, SUPER_ADMIN)
 
 
 @bp.get("")
@@ -99,7 +99,14 @@ def reject_offer(offer_id):
 def send_offer(offer_id):
     offer = Offer.query.get_or_404(offer_id)
     if offer.status != "approved":
-        return jsonify({"message": "Only an approved offer can be sent."}), 400
+        # Super Admin never waits on an approval: "Approve & send" in one step.
+        if get_jwt().get("role") == SUPER_ADMIN and offer.status in ("draft", "drafted", "pending_approval"):
+            offer.approver_id = int(get_jwt_identity())
+            offer.approved_at = datetime.utcnow()
+            offer.approval_comment = (request.get_json(silent=True) or {}).get("comment") or "Approved & sent by Super Admin"
+            log_action(offer.candidate_id, "offer_approved", actor_id=int(get_jwt_identity()))
+        else:
+            return jsonify({"message": "Only an approved offer can be sent."}), 400
     offer.status = "sent"
     db.session.commit()
     return jsonify(offer.to_dict())

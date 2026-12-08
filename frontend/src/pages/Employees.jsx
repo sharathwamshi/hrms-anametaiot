@@ -15,16 +15,25 @@ import { DESIGNATION_OPTIONS } from "../config/employeeOptions";
 import EmployeeDetailModal from "../components/EmployeeDetailModal";
 import ManagerSelector from "../components/ManagerSelector";
 import { PAYROLL_COMPANIES } from "../config/companies";
+import SmartTable from "../components/SmartTable";
 
 const emptyForm = {
   employee_code: "", full_name: "", email: "", password: "", role: ROLES.EMPLOYEE,
   company_name: PAYROLL_COMPANIES[1], designation: "", department_id: "", date_of_joining: "",
-  annual_ctc: "", manager_id: "", work_shift: "", work_shift_buffer_minutes: "15",
+  annual_ctc: "", manager_id: "", employee_category: "", work_shift: "",
+  custom_shift_start: "", custom_shift_end: "", work_shift_buffer_minutes: "15",
 };
 const EARLY_WORK_SHIFT = "08:00-17:00";
+const MANUAL_WORK_SHIFT = "manual";
 const WORK_SHIFTS = [
   { value: "08:00-17:00", label: "8:00 AM to 5:00 PM" },
   { value: "09:30-18:30", label: "9:30 AM to 6:30 PM" },
+  { value: MANUAL_WORK_SHIFT, label: "Enter shift times" },
+];
+const EMPLOYEE_CATEGORIES = [
+  ["full_time", "Full-time"],
+  ["part_time", "Part-time"],
+  ["internship", "Intern"],
 ];
 
 export default function Employees() {
@@ -178,6 +187,9 @@ export default function Employees() {
     e.preventDefault();
     setError("");
     const payload = { ...form };
+    delete payload.custom_shift_start;
+    delete payload.custom_shift_end;
+    if (form.employee_category === "") payload.employee_category = null;
     payload.department_id = form.department_id ? Number(form.department_id) : null;
     if (!canSetNewEmployeeCtc || String(form.annual_ctc).trim() === "") {
       delete payload.annual_ctc;
@@ -189,7 +201,14 @@ export default function Employees() {
       }
       payload.annual_ctc = annualCtc;
     }
-    if (form.work_shift === EARLY_WORK_SHIFT) {
+    if (form.work_shift === MANUAL_WORK_SHIFT) {
+      if (!form.custom_shift_start || !form.custom_shift_end || form.custom_shift_start === form.custom_shift_end) {
+        setError("Enter different start and end times for the manual shift.");
+        return;
+      }
+      payload.work_shift = `${form.custom_shift_start}-${form.custom_shift_end}`;
+      delete payload.work_shift_buffer_minutes;
+    } else if (form.work_shift === EARLY_WORK_SHIFT) {
       payload.work_shift_buffer_minutes = Number(form.work_shift_buffer_minutes || 15);
     } else {
       delete payload.work_shift_buffer_minutes;
@@ -249,7 +268,7 @@ export default function Employees() {
             </div>
           )}
           <div className="employees-directory-actions">
-            <ExportButton filename={showRemoved ? "Removed_Employees" : "Employees"} title="Employees" />
+            
             {canOnboard && (
               <button className={`btn btn-sm ${showRemoved ? "btn-primary" : "btn-outline"}`} onClick={toggleRemoved}>
                 {showRemoved ? "← Back to active" : isManager ? "Removed from my team" : "Removed employees"}
@@ -269,7 +288,7 @@ export default function Employees() {
           <Loader />
         ) : (
           <div className={`table-wrap${showRemoved ? "" : " employees-directory-table-wrap"}`}>
-            <table className={`data-table${showRemoved ? "" : " employees-directory-table"}`}>
+            <SmartTable className={`data-table${showRemoved ? "" : " employees-directory-table"}`} searchable={false} exportName={showRemoved ? "Removed_Employees" : "Employees"}>
               {!showRemoved && (
                 <colgroup>
                   <col className="employees-col-code" />
@@ -293,7 +312,7 @@ export default function Employees() {
                 {employees.length === 0 && (
                   <tr className="empty-row"><td colSpan={showRemoved ? 7 : 8}>{showRemoved ? "No removed employees." : "No employees found."}</td></tr>
                 )}
-                {pageEmployees.map((emp) => (
+                {sortedEmployees.map((emp) => (
                   <tr key={emp.id} onClick={() => setSelectedEmployeeId(emp.id)} style={{ cursor: "pointer" }}>
                     <td>{emp.employee_code}</td>
                     <td>{emp.full_name}</td>
@@ -317,21 +336,7 @@ export default function Employees() {
                   </tr>
                 ))}
               </tbody>
-            </table>
-          </div>
-        )}
-        {!loading && (
-          <div className="table-pagination">
-            <span>{sortedEmployees.length ? `Showing ${employeePageSize === 0 ? 1 : (employeePage - 1) * employeePageSize + 1}–${employeePageSize === 0 ? sortedEmployees.length : Math.min(employeePage * employeePageSize, sortedEmployees.length)} of ${sortedEmployees.length}` : "0 employees"}</span>
-            <label>Rows per page
-              <select value={employeePageSize} onChange={(event) => { setEmployeePageSize(Number(event.target.value)); setEmployeePage(1); }}>
-                {[10, 25, 50].map((size) => <option key={size} value={size}>{size}</option>)}
-                <option value={0}>Show All</option>
-              </select>
-            </label>
-            <button type="button" className="btn btn-sm btn-outline" disabled={employeePage <= 1 || employeePageSize === 0} onClick={() => setEmployeePage((page) => page - 1)}>Previous</button>
-            <span>Page {employeePageSize === 0 ? 1 : Math.min(employeePage, employeePageCount)} of {employeePageCount}</span>
-            <button type="button" className="btn btn-sm btn-outline" disabled={employeePage >= employeePageCount || employeePageSize === 0} onClick={() => setEmployeePage((page) => page + 1)}>Next</button>
+            </SmartTable>
           </div>
         )}
       </div>
@@ -382,7 +387,7 @@ export default function Employees() {
             </p>
           ) : (
             <div className="table-wrap">
-              <table className="data-table">
+              <SmartTable className="data-table">
                 <thead><tr><th>Employee</th><th>Code</th><th>Department</th><th>Request date</th><th>Manager</th><th></th></tr></thead>
                 <tbody>
                   {resignationRequests.map((employee) => (
@@ -396,7 +401,7 @@ export default function Employees() {
                     </tr>
                   ))}
                 </tbody>
-              </table>
+              </SmartTable>
             </div>
           )}
         </div>
@@ -438,6 +443,13 @@ export default function Employees() {
                   <label>Role (system access)</label>
                   <select required value={form.role} onChange={(e) => setForm({ ...form, role: e.target.value })}>
                     {Object.entries(ROLE_LABELS).filter(([val]) => val !== ROLES.SUPER_ADMIN || isSuperAdmin).map(([val, label]) => <option key={val} value={val}>{label}</option>)}
+                  </select>
+                </div>
+                <div className="form-field">
+                  <label>Employment type</label>
+                  <select value={form.employee_category} onChange={(e) => setForm({ ...form, employee_category: e.target.value })}>
+                    <option value="">Not set</option>
+                    {EMPLOYEE_CATEGORIES.map(([value, label]) => <option key={value} value={value}>{label}</option>)}
                   </select>
                 </div>
                 <div className="form-field">
@@ -497,6 +509,8 @@ export default function Employees() {
                     work_shift_buffer_minutes: e.target.value === EARLY_WORK_SHIFT
                       ? form.work_shift_buffer_minutes || "15"
                       : "",
+                    custom_shift_start: e.target.value === MANUAL_WORK_SHIFT ? form.custom_shift_start : "",
+                    custom_shift_end: e.target.value === MANUAL_WORK_SHIFT ? form.custom_shift_end : "",
                   })}
                 >
                   <option value="">Select shift</option>
@@ -505,6 +519,33 @@ export default function Employees() {
                   ))}
                 </select>
               </div>
+              {form.work_shift === MANUAL_WORK_SHIFT && (
+                <div className="form-grid">
+                  <div className="form-field">
+                    <label htmlFor="new-employee-custom-shift-start">Shift start time</label>
+                    <input
+                      id="new-employee-custom-shift-start"
+                      type="time"
+                      required
+                      value={form.custom_shift_start}
+                      onChange={(e) => setForm({ ...form, custom_shift_start: e.target.value })}
+                    />
+                  </div>
+                  <div className="form-field">
+                    <label htmlFor="new-employee-custom-shift-end">Shift end time</label>
+                    <input
+                      id="new-employee-custom-shift-end"
+                      type="time"
+                      required
+                      value={form.custom_shift_end}
+                      onChange={(e) => setForm({ ...form, custom_shift_end: e.target.value })}
+                    />
+                  </div>
+                  <small className="muted" style={{ gridColumn: "1 / -1" }}>
+                    Late arrivals use the company attendance buffer.
+                  </small>
+                </div>
+              )}
               {form.work_shift === EARLY_WORK_SHIFT && (
                 <div className="form-field">
                   <label htmlFor="new-employee-shift-buffer">On-time arrival buffer</label>

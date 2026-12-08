@@ -523,15 +523,17 @@ with app.app_context():
           all(row["id"] != hr_own_request.get_json()["id"]
               for row in client.get("/api/leave/pending-approvals", headers=hr_headers).get_json()))
     admin_own_request = client.post("/api/leave/apply", headers=super_admin_headers, json=leave_today)
-    check("Super Admin cannot approve their own leave request",
+    # Super Admin never waits on another approver: their own request shows in their
+    # approvals list and they can decide it themselves (audited).
+    check("Super Admin can decide their own leave request",
           admin_own_request.status_code == 201 and
+          any(row["id"] == admin_own_request.get_json()["id"]
+              for row in client.get("/api/leave/pending-approvals", headers=super_admin_headers).get_json()) and
           client.post(
               f"/api/leave/{admin_own_request.get_json()['id']}/decision",
               headers=super_admin_headers,
-              json={"decision": "approved"},
-          ).status_code == 403 and
-          all(row["id"] != admin_own_request.get_json()["id"]
-              for row in client.get("/api/leave/pending-approvals", headers=super_admin_headers).get_json()))
+              json={"decision": "rejected", "comment": "withdrawn"},
+          ).status_code == 200)
 
     future_day = today + timedelta(days=10)
     while future_day.weekday() == 6:

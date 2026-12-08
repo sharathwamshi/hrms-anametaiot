@@ -33,6 +33,9 @@ class User(db.Model):
     emergency_contact_phone = db.Column(db.String(30), nullable=True)
     uan = db.Column(db.String(12), nullable=True)
     bank_account_name = db.Column(db.String(150), nullable=True)
+    bank_account_number = db.Column(db.String(40), nullable=True)
+    pan = db.Column(db.String(20), nullable=True)
+    location = db.Column(db.String(120), nullable=True)
 
     role = db.Column(db.String(30), nullable=False)  # see app/roles.py
     employee_category = db.Column(db.String(20), nullable=True)
@@ -83,6 +86,15 @@ class User(db.Model):
     self_verify_granted_by = db.Column(db.Integer, db.ForeignKey("users.id"), nullable=True)
     revalidation_interval_days = db.Column(db.Integer, default=60)  # set by the recruiter's Manager
 
+    # --- Account security (Super Admin console) ---
+    # Bumped to revoke every token issued before (role change, force sign-out, reset).
+    token_version = db.Column(db.Integer, nullable=False, default=0, server_default=db.text("0"))
+    last_login_at = db.Column(db.DateTime, nullable=True)
+    failed_login_count = db.Column(db.Integer, nullable=False, default=0, server_default=db.text("0"))
+    locked_until = db.Column(db.DateTime, nullable=True)
+    totp_secret = db.Column(db.String(64), nullable=True)
+    totp_enabled = db.Column(db.Boolean, nullable=False, default=False, server_default=db.text("0"))
+
     created_at = db.Column(db.DateTime, default=datetime.utcnow)
     updated_at = db.Column(db.DateTime, default=datetime.utcnow, onupdate=datetime.utcnow)
 
@@ -101,6 +113,7 @@ class User(db.Model):
             "phone": self.phone,
             "role": self.role,
             "company_name": self.company_name,
+            "employee_category": self.employee_category,
             "designation": self.designation,
             "department": self.department.name if self.department else None,
             "department_id": self.department_id,
@@ -144,4 +157,8 @@ class User(db.Model):
             "emergency_contact_name": self.emergency_contact_name,
             "emergency_contact_relationship": self.emergency_contact_relationship,
             "emergency_contact_phone": self.emergency_contact_phone,
+            "location": self.location,
+            "pan": self.pan,
+            "bank_account_name": self.bank_account_name,
+            "bank_account_number": self.bank_account_number,
         }

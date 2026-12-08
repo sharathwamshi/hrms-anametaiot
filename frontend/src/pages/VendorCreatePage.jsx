@@ -3,6 +3,7 @@ import { useNavigate } from "react-router-dom";
 import AppLayout from "../components/AppLayout";
 import Loader from "../components/Loader";
 import client from "../api/client";
+import SmartTable from "../components/SmartTable";
 
 const OTHER_COMPANY = "__other_company__";
 const MAX_PDF_BYTES = 10 * 1024 * 1024;
@@ -393,7 +394,7 @@ export default function VendorCreatePage() {
               <div><h3>Agreement Role Details</h3><p>Add the role fee and billing conditions from the agreement.</p></div>
             </div>
             <div className="table-wrap">
-              <table className="data-table vendor-role-table">
+              <SmartTable className="data-table vendor-role-table" plain exportable={false}>
                 <thead><tr><th>Role</th><th>Fee percentage</th><th>Replacement period (days)</th><th>Billable after (days)</th><th>Actions</th></tr></thead>
                 <tbody>
                   {roles.map((role, index) => (
@@ -406,7 +407,7 @@ export default function VendorCreatePage() {
                     </tr>
                   ))}
                 </tbody>
-              </table>
+              </SmartTable>
             </div>
             <button className="btn btn-sm btn-outline vendor-add-role" type="button" onClick={() => setRoles((current) => [...current, { ...INITIAL_ROLE }])}>+ Add role</button>
           </section>
