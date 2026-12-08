@@ -2,7 +2,7 @@ import { useCallback, useEffect, useMemo, useState } from "react";
 import AppLayout from "../components/AppLayout";
 import Loader from "../components/Loader";
 import client from "../api/client";
-import { ROLES } from "../config/roles";
+import { RESIGNATION_POLICY_ROLES, ROLES } from "../config/roles";
 import { useAuth } from "../context/AuthContext";
 import SmartTable from "../components/SmartTable";
 
@@ -260,6 +260,7 @@ export default function Resignation() {
   const userRole = user?.role || "";
   const isHr = HR_ROLES.includes(userRole);
   const isFinance = FINANCE_ROLES.includes(userRole);
+  const canManagePolicy = RESIGNATION_POLICY_ROLES.includes(userRole);
   const canManageExit = isHr || EXIT_ACCESS_ROLES.includes(userRole);
   const isHigherOfficial = [
     ROLES.MANAGER, ROLES.FINANCE_ACCOUNTS, ROLES.HR_OPERATIONS, ROLES.OPERATIONS,
@@ -556,7 +557,7 @@ export default function Resignation() {
     ...((isHr || isFinance) ? [["organization", "Organization History"]] : []),
     ["approvals", "Approvals"],
     ...(canManageExit ? [["exit", "Exit & Relieving"]] : []),
-    ...(isHr ? [["policy", "Exit Policy"]] : []),
+    ...(canManagePolicy ? [["policy", "Exit Policy"]] : []),
   ];
   const exitRequests = queue.filter((item) => item.current_stage === "exit");
   const historyRows = tab === "organization" ? organizationHistory : myRequests;
@@ -764,7 +765,7 @@ export default function Resignation() {
                 )}
               </section>
             )}
-            {tab === "policy" && isHr && (
+            {tab === "policy" && canManagePolicy && (
               <ResignationPolicyPanel
                 onError={setError}
                 onNotice={setNotice}
