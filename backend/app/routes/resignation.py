@@ -1,3 +1,4 @@
+import calendar
 import json
 import os
 import uuid
@@ -13,20 +14,22 @@ from app.extensions import db
 from app.models import SalaryStructure, User
 from app.models.resignation import (
     ResignationChecklistItem, ResignationDateRevision, ResignationEvent,
-    ResignationPolicy, ResignationRequest, ResignationRouting,
+    ResignationPolicy, ResignationRequest,
 )
 from app.roles import (
-    CONTRACT_EMPLOYEE, FINANCE_ACCOUNTS, HR, HR_EXECUTIVE, HR_OPERATIONS,
-    MANAGER, SUPER_ADMIN,
+    CONTRACT_EMPLOYEE, CTC_HIGHER_OFFICIAL_ROLES, FINANCE_ACCOUNTS,
+    HR, HR_EXECUTIVE, HR_OPERATIONS, MANAGER, OPERATIONS, SUPER_ADMIN,
 )
 from app.utils.company_time import company_today, utc_now_naive
+from app.utils.companies import PAYROLL_COMPANIES
 from app.utils.push import send_push
 
 bp = Blueprint("resignation", __name__, url_prefix="/api/resignations")
 
 HR_ROLES = {HR, HR_EXECUTIVE, HR_OPERATIONS, SUPER_ADMIN}
 FINANCE_ROLES = {FINANCE_ACCOUNTS, SUPER_ADMIN}
-ROUTING_ADMIN_ROLES = {HR_OPERATIONS, SUPER_ADMIN}
+EXIT_ACCESS_ROLES = {MANAGER, FINANCE_ACCOUNTS, SUPER_ADMIN}
+HIGHER_OFFICIAL_RESIGNATION_ROLES = set(CTC_HIGHER_OFFICIAL_ROLES) | {OPERATIONS}
 ALLOWED_EXTENSIONS = {".pdf", ".doc", ".docx"}
 MIME_TYPES = {
     ".pdf": "application/pdf",
@@ -62,11 +65,6 @@ def _active_key(employee_id):
 
 def _locked_resignation(resignation_id):
     return ResignationRequest.query.filter_by(id=resignation_id).with_for_update().first_or_404()
-
-
-def _role():
-    actor = _actor()
-    return actor.role if actor else None
 
 
 def _parse_date(value, label):
@@ -154,6 +152,7 @@ def _serialize(resignation, include_history=False):
             "employee_code": employee.employee_code,
             "department": employee.department.name if employee.department else None,
             "company_name": resignation.company_name,
+            "role": employee.role,
         } if employee else None,
         "employee_id": resignation.employee_id,
         "company_name": resignation.company_name,
@@ -194,6 +193,9 @@ def _serialize(resignation, include_history=False):
         "created_at": resignation.created_at.isoformat() + "Z",
     }
     data["exit_choice"] = resignation.exit_choice
+    data["notice_period_months"] = (
+        (resignation.exit_policy_snapshot or {}).get("notice_period_months")
+    )
     data["exit_policy_snapshot"] = None
     data["buyback_estimated_amount"] = None
     data["buyback_unserved_days"] = resignation.buyback_unserved_days
@@ -208,7 +210,13 @@ def _serialize(resignation, include_history=False):
         if resignation.buyback_payment_verified_at else None
     )
     can_view_compensation_details = (
-        actor.id == resignation.employee_id or actor.role in HR_ROLES | FINANCE_ROLES
+        actor.id == resignation.employee_id
+        or actor.role in HR_ROLES | FINANCE_ROLES
+        or (
+            actor.role == MANAGER
+            and resignation.current_stage == "manager"
+            and resignation.current_approver_id == actor.id
+        )
     )
     if can_view_compensation_details:
         data["finance"]["buyback_payment_reference"] = resignation.buyback_payment_reference
@@ -224,6 +232,7 @@ def _serialize(resignation, include_history=False):
     elif snapshot:
         data["exit_policy_snapshot"] = {
             "notice_period_days": snapshot.get("notice_period_days"),
+            "notice_period_months": snapshot.get("notice_period_months"),
             "expected_last_working_date": snapshot.get("expected_last_working_date"),
         }
     if include_history:
@@ -235,22 +244,38 @@ def _serialize(resignation, include_history=False):
     return data
 
 
-def _l2_approvers(company_name, exclude_user_id=None):
-    query = (
-        ResignationRouting.query.filter_by(company_name=company_name)
-        .join(User, User.id == ResignationRouting.approver_user_id)
-        .filter(User.is_active.is_(True))
-    )
+def _super_admin_approvers(exclude_user_id=None):
+    query = User.query.filter(User.is_active.is_(True), User.role == SUPER_ADMIN)
     if exclude_user_id:
-        query = query.filter(ResignationRouting.approver_user_id != exclude_user_id)
-    return [row.approver_user_id for row in query.order_by(ResignationRouting.id).all()]
+        query = query.filter(User.id != exclude_user_id)
+    return [user.id for user in query.order_by(User.id).all()]
+
+
+def _initial_approval_stage(employee):
+    if employee.role in HIGHER_OFFICIAL_RESIGNATION_ROLES and employee.role != SUPER_ADMIN:
+        return "super_admin"
+    return "manager"
+
+
+def _six_month_anniversary(joining_date):
+    month_index = joining_date.month - 1 + 6
+    year = joining_date.year + month_index // 12
+    month = month_index % 12 + 1
+    day = min(joining_date.day, calendar.monthrange(year, month)[1])
+    return joining_date.replace(year=year, month=month, day=day)
+
+
+def _employee_notice_period(employee, policy):
+    if employee.date_of_joining is None:
+        return policy.notice_period_days, None
+    months = 2 if company_today() < _six_month_anniversary(employee.date_of_joining) else 1
+    return months * 30, months
 
 
 def _stage_status(stage):
     return {
         "manager": "manager_pending",
-        "l2": "l2_pending",
-        "hr": "hr_pending",
+        "super_admin": "super_admin_pending",
         "finance": "finance_pending",
         "exit": "exit_pending",
     }.get(stage, "manager_pending")
@@ -259,9 +284,13 @@ def _stage_status(stage):
 def _stage_recipients(resignation, stage):
     if stage == "manager":
         return [resignation.current_approver_id] if resignation.current_approver_id else []
-    if stage == "l2":
-        return _l2_approvers(resignation.company_name)
-    roles = HR_ROLES if stage in {"hr", "exit"} else FINANCE_ROLES if stage == "finance" else set()
+    if stage == "super_admin":
+        return _super_admin_approvers(resignation.employee_id)
+    roles = (
+        (HR_ROLES | EXIT_ACCESS_ROLES) if stage == "exit"
+        else FINANCE_ROLES if stage == "finance"
+        else set()
+    )
     if not roles:
         return []
     return [user.id for user in User.query.filter(
@@ -279,8 +308,7 @@ def _notify(resignation, user_ids, title, body):
 def _notify_stage(resignation):
     stage_label = {
         "manager": "Manager",
-        "l2": "L2 / Director",
-        "hr": "HR",
+        "super_admin": "Super Admin",
         "finance": "Finance",
         "exit": "Exit & Relieving",
     }.get(resignation.current_stage, "Approver")
@@ -294,6 +322,8 @@ def _notify_stage(resignation):
 
 def _may_view(resignation, actor):
     if actor.id == resignation.employee_id:
+        return True
+    if resignation.current_stage == "exit" and actor.role in EXIT_ACCESS_ROLES | HR_ROLES:
         return True
     if actor.role == MANAGER:
         employee = db.session.get(User, resignation.employee_id)
@@ -310,17 +340,28 @@ def _may_view(resignation, actor):
             resignation_id=resignation.id, stage="finance"
         ).first() is not None
     return (
-        resignation.current_stage == "l2"
-        and actor.id in _l2_approvers(resignation.company_name)
+        resignation.current_stage == "super_admin"
+        and actor.role == SUPER_ADMIN
+        and actor.id != resignation.employee_id
     ) or (
         resignation.status == "withdrawal_pending"
         and resignation.withdrawal_approver_id == actor.id
+    ) or (
+        resignation.status == "withdrawal_pending"
+        and resignation.withdrawal_approver_role == "super_admin"
+        and actor.role == SUPER_ADMIN
+        and actor.id != resignation.employee_id
     )
 
 
 def _can_approve_stage(resignation, actor, stage):
     if actor.id == resignation.employee_id:
         return False
+    employee = db.session.get(User, resignation.employee_id)
+    if actor.role == SUPER_ADMIN:
+        if employee and employee.role == SUPER_ADMIN and stage == "manager":
+            return resignation.current_approver_id == actor.id
+        return stage in {"manager", "super_admin", "finance"}
     if actor.role == SUPER_ADMIN:
         # Super Admin can act on any stage so nothing waits on one approver.
         return True
@@ -329,10 +370,8 @@ def _can_approve_stage(resignation, actor, stage):
             actor.role in {MANAGER, HR_OPERATIONS, SUPER_ADMIN}
             and resignation.current_approver_id == actor.id
         )
-    if stage == "l2":
-        return actor.id in _l2_approvers(resignation.company_name)
-    if stage == "hr":
-        return actor.role in HR_ROLES
+    if stage == "super_admin":
+        return actor.role == SUPER_ADMIN
     if stage == "finance":
         return actor.role in FINANCE_ROLES
     return False
@@ -371,7 +410,13 @@ def _parse_integer(value, label):
     return int(number)
 
 
-def _policy_snapshot(policy, annual_ctc, expected_last_working_date):
+def _policy_snapshot(
+    policy,
+    annual_ctc,
+    expected_last_working_date,
+    notice_period_days=None,
+    notice_period_months=None,
+):
     estimated_amount = None
     if annual_ctc is not None:
         estimated_amount = (
@@ -385,7 +430,9 @@ def _policy_snapshot(policy, annual_ctc, expected_last_working_date):
         "policy_id": policy.id,
         "policy_version": policy.version,
         "company_name": policy.company_name,
-        "notice_period_days": policy.notice_period_days,
+        "notice_period_days": notice_period_days or policy.notice_period_days,
+        "notice_period_months": notice_period_months,
+        "policy_notice_period_days": policy.notice_period_days,
         "buyback_daily_divisor": policy.buyback_daily_divisor,
         "buyback_multiplier": str(policy.buyback_multiplier),
         "annual_ctc": str(annual_ctc) if annual_ctc is not None else None,
@@ -490,21 +537,33 @@ def resignation_policy_quote():
         return jsonify({
             "message": "Your company's resignation policy is incomplete. Contact HR to finish configuring it."
         }), 409
-    expected_last_working_date = company_today() + timedelta(days=policy.notice_period_days)
+    notice_period_days, notice_period_months = _employee_notice_period(actor, policy)
+    expected_last_working_date = company_today() + timedelta(days=notice_period_days)
+    buyback_expected_last_working_date = company_today() + timedelta(days=policy.notice_period_days)
     salary = SalaryStructure.query.filter_by(user_id=actor.id).first()
     annual_ctc = Decimal(salary.annual_ctc) if salary and salary.annual_ctc is not None else None
     can_buyback = annual_ctc is not None and annual_ctc > 0
     message = None
     try:
-        snapshot = _policy_snapshot(policy, annual_ctc if can_buyback else None, expected_last_working_date)
+        snapshot = _policy_snapshot(
+            policy,
+            annual_ctc if can_buyback else None,
+            expected_last_working_date,
+            notice_period_days,
+            notice_period_months,
+        )
     except ValueError as exc:
-        snapshot = _policy_snapshot(policy, None, expected_last_working_date)
+        snapshot = _policy_snapshot(
+            policy, None, expected_last_working_date, notice_period_days, notice_period_months,
+        )
         can_buyback = False
         message = str(exc)
     return jsonify({
         "policy_version": policy.version,
-        "notice_period_days": policy.notice_period_days,
+        "notice_period_days": notice_period_days,
+        "notice_period_months": notice_period_months,
         "expected_last_working_date": expected_last_working_date.isoformat(),
+        "buyback_expected_last_working_date": buyback_expected_last_working_date.isoformat(),
         "buyback_available": can_buyback,
         "buyback_estimated_amount": snapshot["buyback_estimated_amount"],
         "buyback_unserved_days": policy.notice_period_days,
@@ -528,7 +587,7 @@ def list_resignation_policies():
     ]
     policies = ResignationPolicy.query.order_by(ResignationPolicy.company_name).all()
     return jsonify({
-        "companies": companies,
+        "companies": sorted(set(companies).union(PAYROLL_COMPANIES)),
         "policies": [_serialize_policy(policy) for policy in policies],
     })
 
@@ -544,8 +603,9 @@ def save_resignation_policy():
     if not isinstance(company_name, str) or not company_name.strip() or len(company_name.strip()) > 150:
         return jsonify({"message": "Select a valid company for this resignation policy."}), 400
     company_name = company_name.strip()
-    if not User.query.filter_by(company_name=company_name, is_active=True).first():
-        return jsonify({"message": "The selected company has no active employee records."}), 400
+    active_company = User.query.filter_by(company_name=company_name, is_active=True).first()
+    if company_name not in PAYROLL_COMPANIES and active_company is None:
+        return jsonify({"message": "Select one of the supported companies."}), 400
     try:
         notice_period_days = _parse_integer(payload.get("notice_period_days"), "Notice period")
         buyback_daily_divisor = _parse_integer(payload.get("buyback_daily_divisor"), "Buyback divisor")
@@ -613,16 +673,17 @@ def submit_resignation():
         }), 409
     if _active_resignation(actor.id):
         return jsonify({"message": "You already have an active resignation request."}), 409
+    initial_stage = _initial_approval_stage(actor)
     manager = db.session.get(User, actor.manager_id) if actor.manager_id else None
-    if (
+    if initial_stage == "manager" and (
         manager is None
         or not manager.is_active
         or manager.id == actor.id
         or manager.role not in {MANAGER, HR_OPERATIONS, SUPER_ADMIN}
     ):
         return jsonify({"message": "A valid direct manager must be assigned before submitting a resignation."}), 400
-    if not _l2_approvers(actor.company_name, actor.id):
-        return jsonify({"message": "No L2 / Director approver is configured for your company. Contact HR Operations."}), 409
+    if initial_stage == "super_admin" and not _super_admin_approvers(actor.id):
+        return jsonify({"message": "No active Super Admin is available to review this resignation."}), 409
 
     payload = request.form if request.form else (request.get_json(silent=True) or {})
     try:
@@ -647,13 +708,19 @@ def submit_resignation():
                 "message": "Resignation policy changed. Refresh the quote and review the updated terms before submitting."
             }), 409
         resignation_date = company_today()
-        expected_last_working_date = resignation_date + timedelta(days=policy.notice_period_days)
+        notice_period_days, notice_period_months = _employee_notice_period(actor, policy)
+        expected_last_working_date = resignation_date + timedelta(days=notice_period_days)
+        buyback_expected_last_working_date = resignation_date + timedelta(days=policy.notice_period_days)
+        selected_last_working_date = (
+            buyback_expected_last_working_date
+            if exit_choice == "full_notice_buyback"
+            else expected_last_working_date
+        )
         supplied_last_day = payload.get("proposed_last_working_date")
-        if supplied_last_day and supplied_last_day != expected_last_working_date.isoformat():
+        if supplied_last_day and supplied_last_day != selected_last_working_date.isoformat():
             return jsonify({
                 "message": "The resignation policy quote is out of date. Refresh it before submitting."
             }), 409
-        last_day = expected_last_working_date
         salary = SalaryStructure.query.filter_by(user_id=actor.id).first()
         annual_ctc = Decimal(salary.annual_ctc) if salary and salary.annual_ctc is not None else None
         if exit_choice == "full_notice_buyback" and (annual_ctc is None or annual_ctc <= 0):
@@ -665,6 +732,8 @@ def submit_resignation():
                 policy,
                 annual_ctc if exit_choice == "full_notice_buyback" else None,
                 expected_last_working_date,
+                notice_period_days,
+                notice_period_months,
             )
         except ValueError as exc:
             return jsonify({"message": str(exc)}), 409
@@ -705,13 +774,13 @@ def submit_resignation():
             policy.notice_period_days if exit_choice == "full_notice_buyback" else None
         ),
         buyback_payment_status="pending" if exit_choice == "full_notice_buyback" else None,
-        original_last_working_date=last_day,
-        proposed_last_working_date=last_day,
+        original_last_working_date=selected_last_working_date,
+        proposed_last_working_date=selected_last_working_date,
         reason=reason,
         comments=comments,
-        status="manager_pending",
-        current_stage="manager",
-        current_approver_id=manager.id,
+        status=_stage_status(initial_stage),
+        current_stage=initial_stage,
+        current_approver_id=manager.id if initial_stage == "manager" else None,
         active_key=_active_key(actor.id),
         final_settlement_status="pending",
     )
@@ -780,12 +849,17 @@ def resignation_queue():
                 or (
                     row.withdrawal_approver_role == "finance" and actor.role in FINANCE_ROLES
                 )
+                or (
+                    row.withdrawal_approver_role == "super_admin"
+                    and actor.role == SUPER_ADMIN
+                    and actor.id != row.employee_id
+                )
             ))
             or (row.current_stage == "manager" and row.current_approver_id == actor.id)
-            or (row.current_stage == "l2" and actor.id in _l2_approvers(row.company_name))
-            or (row.current_stage == "hr" and actor.role in HR_ROLES)
+            or (row.current_stage == "super_admin" and actor.role == SUPER_ADMIN and actor.id != row.employee_id)
             or (row.current_stage == "finance" and actor.role in FINANCE_ROLES)
-            or (row.current_stage == "exit" and actor.role in HR_ROLES)
+            or (row.current_stage == "exit" and actor.role in EXIT_ACCESS_ROLES | HR_ROLES)
+            or (actor.role == SUPER_ADMIN and actor.id != row.employee_id)
         )
     ]
     return jsonify([_serialize(row) for row in visible])
@@ -820,7 +894,11 @@ def update_resignation_details(resignation_id):
     actor = _actor()
     if actor.id != resignation.employee_id:
         return jsonify({"message": "Only the employee may edit their resignation details."}), 403
-    if not resignation.active_key or resignation.status != "manager_pending" or resignation.pending_revision_id:
+    if (
+        not resignation.active_key
+        or resignation.status not in {"manager_pending", "super_admin_pending"}
+        or resignation.pending_revision_id
+    ):
         return jsonify({"message": "Resignation details can only be edited while awaiting the initial manager review."}), 409
     payload = request.get_json(silent=True) or {}
     reason = payload.get("reason")
@@ -874,12 +952,8 @@ def resignation_decision(resignation_id):
             resignation.approved_last_working_date = revision.prior_approved_last_working_date
             resignation.notice_period_days = revision.prior_notice_period_days
             resignation.dates_approved_at = revision.prior_dates_approved_at
+            _set_stage(resignation, revision.prior_stage)
             resignation.status = revision.prior_status
-            resignation.current_stage = revision.prior_stage
-            resignation.current_approver_id = (
-                db.session.get(User, resignation.employee_id).manager_id
-                if revision.prior_stage == "manager" else None
-            )
             employee = db.session.get(User, resignation.employee_id)
             employee.employment_status = (
                 "notice_period" if revision.prior_approved_last_working_date else "resignation_pending"
@@ -893,38 +967,32 @@ def resignation_decision(resignation_id):
             _event(resignation, actor.id, "date_change_rejected", comment, stage=stage,
                    details={"revision_id": revision.id})
         else:
-            next_stage = {"manager": "l2", "l2": "hr", "hr": "finance"}.get(stage)
-            if not next_stage:
+            if stage not in {"manager", "super_admin"}:
                 return jsonify({"message": "This date change cannot be approved at the current stage."}), 409
-            if stage == "hr":
-                if revision.proposed_last_working_date < company_today():
-                    return jsonify({"message": "The proposed last working date cannot be in the past."}), 400
-                expected_date = (resignation.exit_policy_snapshot or {}).get("expected_last_working_date")
-                if expected_date and revision.proposed_last_working_date < _parse_date(
-                    expected_date, "Policy last working date"
-                ):
-                    return jsonify({
-                        "message": "The revised date cannot be earlier than the configured full notice period."
-                    }), 400
-                resignation.approved_last_working_date = revision.proposed_last_working_date
-                resignation.notice_period_days = (
-                    revision.proposed_last_working_date - resignation.resignation_date
-                ).days
-                resignation.dates_approved_at = utc_now_naive()
-                employee = db.session.get(User, resignation.employee_id)
-                employee.employment_status = "notice_period"
-                employee.last_working_day = revision.proposed_last_working_date
-                employee.notice_period_days = resignation.notice_period_days
-                employee.resignation_decision = "accepted"
-                resignation.status = "finance_pending"
-                resignation.current_stage = "finance"
-                resignation.current_approver_id = None
-            else:
-                _set_stage(resignation, next_stage)
-            revision.current_stage = next_stage
-            revision.status = _stage_status(next_stage)
+            if revision.proposed_last_working_date < company_today():
+                return jsonify({"message": "The proposed last working date cannot be in the past."}), 400
+            expected_date = (resignation.exit_policy_snapshot or {}).get("expected_last_working_date")
+            if expected_date and revision.proposed_last_working_date < _parse_date(
+                expected_date, "Policy last working date"
+            ):
+                return jsonify({
+                    "message": "The revised date cannot be earlier than the configured notice period."
+                }), 400
+            resignation.approved_last_working_date = revision.proposed_last_working_date
+            resignation.notice_period_days = (
+                revision.proposed_last_working_date - resignation.resignation_date
+            ).days
+            resignation.dates_approved_at = utc_now_naive()
+            employee = db.session.get(User, resignation.employee_id)
+            employee.employment_status = "notice_period"
+            employee.last_working_day = revision.proposed_last_working_date
+            employee.notice_period_days = resignation.notice_period_days
+            employee.resignation_decision = "accepted"
+            _set_stage(resignation, "finance")
+            revision.current_stage = "finance"
+            revision.status = "finance_pending"
             _event(resignation, actor.id, "date_change_approved", comment, stage=stage,
-                   details={"revision_id": revision.id, "next_stage": next_stage})
+                   details={"revision_id": revision.id, "next_stage": "finance"})
         try:
             db.session.commit()
         except SQLAlchemyError:
@@ -949,13 +1017,7 @@ def resignation_decision(resignation_id):
         employee.notice_period_days = None
         employee.last_working_day = None
         _event(resignation, actor.id, "rejected", comment, stage=stage)
-    elif stage == "manager":
-        _set_stage(resignation, "l2")
-        _event(resignation, actor.id, "approved", comment, stage=stage)
-    elif stage == "l2":
-        _set_stage(resignation, "hr")
-        _event(resignation, actor.id, "approved", comment, stage=stage)
-    elif stage == "hr":
+    elif stage in {"manager", "super_admin"}:
         employee = db.session.get(User, resignation.employee_id)
         if resignation.exit_choice == "full_notice_buyback":
             snapshot = resignation.exit_policy_snapshot or {}
@@ -970,7 +1032,7 @@ def resignation_decision(resignation_id):
             ):
                 return jsonify({"message": "The saved buyback calculation does not match its policy snapshot."}), 409
             if payload.get("buyback_calculation_verified") is not True:
-                return jsonify({"message": "HR must verify the full buyback calculation before approval."}), 400
+                return jsonify({"message": "The current approver must verify the full buyback calculation before approval."}), 400
             resignation.buyback_calculation_verified_by = actor.id
             resignation.buyback_calculation_verified_at = utc_now_naive()
             resignation.notice_period_days = int(snapshot["notice_period_days"])
@@ -1049,7 +1111,7 @@ def resignation_decision(resignation_id):
             if not resignation.buyback_payment_reference:
                 return jsonify({"message": "A payment reference is required before buyback clearance."}), 400
             if not resignation.buyback_calculation_verified_at:
-                return jsonify({"message": "HR must verify the buyback calculation before Finance clearance."}), 409
+                return jsonify({"message": "The approver must verify the buyback calculation before Finance clearance."}), 409
             resignation.buyback_payment_status = "verified"
             resignation.buyback_payment_verified_by = actor.id
             resignation.buyback_payment_verified_at = utc_now_naive()
@@ -1177,7 +1239,10 @@ def request_date_change(resignation_id):
         return jsonify({"message": "The last working day for a full buyback is set when Finance verifies payment."}), 409
     if resignation.pending_revision_id:
         return jsonify({"message": "A last working date change is already awaiting review."}), 409
-    if not db.session.get(User, actor.manager_id):
+    review_stage = _initial_approval_stage(actor)
+    if review_stage == "super_admin" and not _super_admin_approvers(actor.id):
+        return jsonify({"message": "No active Super Admin is available to review this date change."}), 409
+    if review_stage == "manager" and not db.session.get(User, actor.manager_id):
         return jsonify({"message": "A direct manager must be assigned before requesting a date change."}), 409
     payload = request.get_json(silent=True) or {}
     try:
@@ -1202,8 +1267,8 @@ def request_date_change(resignation_id):
         requested_by=actor.id,
         proposed_last_working_date=proposed_date,
         reason=reason,
-        status="manager_pending",
-        current_stage="manager",
+        status=_stage_status(review_stage),
+        current_stage=review_stage,
         prior_status=resignation.status,
         prior_stage=resignation.current_stage,
         prior_approved_last_working_date=resignation.approved_last_working_date,
@@ -1216,7 +1281,7 @@ def request_date_change(resignation_id):
     resignation.approved_last_working_date = None
     resignation.notice_period_days = None
     resignation.dates_approved_at = None
-    _set_stage(resignation, "manager")
+    _set_stage(resignation, review_stage)
     actor = db.session.get(User, resignation.employee_id)
     actor.employment_status = "resignation_pending"
     actor.notice_period_days = None
@@ -1234,62 +1299,6 @@ def request_date_change(resignation_id):
     return jsonify(_serialize(resignation, include_history=True)), 201
 
 
-@bp.post("/<int:resignation_id>/withdrawal")
-@jwt_required()
-def request_withdrawal(resignation_id):
-    resignation = _locked_resignation(resignation_id)
-    actor = _actor()
-    if actor.id != resignation.employee_id:
-        return jsonify({"message": "Only the employee may request withdrawal."}), 403
-    if not resignation.active_key or resignation.status in (*TERMINAL_RESIGNATION_STATUSES, "withdrawal_pending"):
-        return jsonify({"message": "This resignation cannot be withdrawn."}), 409
-    if (
-        resignation.exit_choice == "full_notice_buyback"
-        and resignation.buyback_payment_status == "verified"
-    ):
-        return jsonify({"message": "A resignation cannot be withdrawn after Finance has verified the full buyback payment."}), 409
-    if resignation.pending_revision_id:
-        return jsonify({"message": "Resolve the pending date change before requesting withdrawal."}), 409
-    stage = resignation.current_stage
-    if stage == "manager":
-        approver_id, approver_role = resignation.current_approver_id, None
-    elif stage == "l2":
-        approvers = _l2_approvers(resignation.company_name, actor.id)
-        if not approvers:
-            return jsonify({"message": "No L2 approver is configured for this resignation."}), 409
-        approver_id, approver_role = approvers[0], None
-    elif stage == "finance":
-        approver_id, approver_role = None, "finance"
-    else:
-        approver_id, approver_role = None, "hr"
-    if approver_id == actor.id:
-        return jsonify({"message": "You cannot approve your own withdrawal request."}), 409
-    resignation.withdrawal_previous_status = resignation.status
-    resignation.withdrawal_previous_stage = stage
-    resignation.withdrawal_approver_id = approver_id
-    resignation.withdrawal_approver_role = approver_role
-    resignation.status = "withdrawal_pending"
-    resignation.current_stage = "withdrawal"
-    _event(resignation, actor.id, "withdrawal_requested", stage="employee",
-           details={"previous_stage": stage})
-    try:
-        db.session.commit()
-    except SQLAlchemyError:
-        db.session.rollback()
-        current_app.logger.exception("Resignation withdrawal request could not be saved.")
-        return jsonify({"message": "Could not submit the withdrawal request. Please try again."}), 500
-    recipients = [approver_id] if approver_id else _stage_recipients(
-        resignation, "finance" if approver_role == "finance" else "hr"
-    )
-    _notify(
-        resignation,
-        recipients,
-        "Withdrawal approval required",
-        "An employee requested withdrawal of a resignation.",
-    )
-    return jsonify(_serialize(resignation, include_history=True)), 201
-
-
 @bp.post("/<int:resignation_id>/withdrawal-decision")
 @jwt_required()
 def decide_withdrawal(resignation_id):
@@ -1298,21 +1307,28 @@ def decide_withdrawal(resignation_id):
     payload = request.get_json(silent=True) or {}
     decision = payload.get("decision")
     comment = (payload.get("comment") or "").strip() or None
+
     if decision not in {"approve", "reject"}:
         return jsonify({"message": "Decision must be approve or reject."}), 400
     if decision == "reject" and not comment:
         return jsonify({"message": "A comment is required when rejecting a withdrawal."}), 400
     if resignation.status != "withdrawal_pending" or actor.id == resignation.employee_id:
         return jsonify({"message": "You are not the assigned approver for this withdrawal."}), 403
+
     assigned = resignation.withdrawal_approver_id == actor.id
     if resignation.withdrawal_approver_role == "hr":
         assigned = actor.role in HR_ROLES
     elif resignation.withdrawal_approver_role == "finance":
         assigned = actor.role in FINANCE_ROLES
-    if actor.role == SUPER_ADMIN:
+    elif resignation.withdrawal_approver_role == "super_admin":
+        assigned = actor.role == SUPER_ADMIN and actor.id != resignation.employee_id
+
+    if actor.role == SUPER_ADMIN and actor.id != resignation.employee_id:
         assigned = True
+
     if not assigned:
         return jsonify({"message": "You are not the assigned approver for this withdrawal."}), 403
+
     if decision == "approve":
         resignation.status = "withdrawn"
         resignation.current_stage = "completed"
@@ -1327,18 +1343,27 @@ def decide_withdrawal(resignation_id):
         _event(resignation, actor.id, "withdrawal_approved", comment, stage="withdrawal")
     else:
         resignation.status = resignation.withdrawal_previous_status
-        resignation.current_stage = resignation.withdrawal_previous_stage
-        resignation.current_approver_id = (
-            db.session.get(User, resignation.employee_id).manager_id
-            if resignation.current_stage == "manager" else None
-        )
+        previous_stage = resignation.withdrawal_previous_stage
+        _set_stage(resignation, previous_stage)
+        resignation.status = resignation.withdrawal_previous_status
         employee = db.session.get(User, resignation.employee_id)
-        has_approved_dates = bool(resignation.approved_last_working_date and resignation.dates_approved_at)
-        employee.employment_status = "notice_period" if has_approved_dates else "resignation_pending"
-        employee.last_working_day = resignation.approved_last_working_date if has_approved_dates else None
-        employee.notice_period_days = resignation.notice_period_days if has_approved_dates else None
-        employee.resignation_decision = "accepted" if has_approved_dates else None
+        has_approved_dates = bool(
+            resignation.approved_last_working_date and resignation.dates_approved_at
+        )
+        employee.employment_status = (
+            "notice_period" if has_approved_dates else "resignation_pending"
+        )
+        employee.last_working_day = (
+            resignation.approved_last_working_date if has_approved_dates else None
+        )
+        employee.notice_period_days = (
+            resignation.notice_period_days if has_approved_dates else None
+        )
+        employee.resignation_decision = (
+            "accepted" if has_approved_dates else None
+        )
         _event(resignation, actor.id, "withdrawal_rejected", comment, stage="withdrawal")
+
     resignation.withdrawal_approver_id = None
     resignation.withdrawal_approver_role = None
     try:
@@ -1346,9 +1371,16 @@ def decide_withdrawal(resignation_id):
     except SQLAlchemyError:
         db.session.rollback()
         current_app.logger.exception("Resignation withdrawal decision could not be saved.")
-        return jsonify({"message": "Could not save the withdrawal decision. Please try again."}), 500
-    _notify(resignation, [resignation.employee_id], "Withdrawal decision",
-            f"Your withdrawal request was {decision}d.")
+        return jsonify({
+            "message": "Could not save the withdrawal decision. Please try again."
+        }), 500
+
+    _notify(
+        resignation,
+        [resignation.employee_id],
+        "Withdrawal decision",
+        f"Your withdrawal request was {decision}d.",
+    )
     if decision == "reject":
         _notify_stage(resignation)
     return jsonify(_serialize(resignation, include_history=True))
@@ -1429,6 +1461,7 @@ def update_checklist(resignation_id, item_key):
     hr_items = {"assets_returned", "system_access_revocation", "hr_clearance", "relieving_letter"}
     allowed = (
         (actor.id == resignation.employee_id and item_key in employee_items)
+        or (actor.role in EXIT_ACCESS_ROLES)
         or (actor.role in FINANCE_ROLES and item_key in finance_items)
         or (actor.role in HR_ROLES and item_key in hr_items)
     )
@@ -1485,88 +1518,3 @@ def download_resignation_document(resignation_id):
         as_attachment=False,
         download_name=resignation.document_filename or "resignation-document",
     )
-
-
-@bp.get("/routing")
-@jwt_required()
-def list_routing():
-    if _role() not in ROUTING_ADMIN_ROLES:
-        return jsonify({"message": "Only HR Operations or Super Admin may manage approver routing."}), 403
-    rows = ResignationRouting.query.join(
-        User, User.id == ResignationRouting.approver_user_id
-    ).order_by(ResignationRouting.company_name, User.full_name).all()
-    return jsonify([{
-        "id": row.id,
-        "company_name": row.company_name,
-        "approver": _user_summary(row.approver_user_id),
-    } for row in rows])
-
-
-@bp.get("/routing/users")
-@jwt_required()
-def routing_users():
-    if _role() not in ROUTING_ADMIN_ROLES:
-        return jsonify({"message": "Only HR Operations or Super Admin may manage approver routing."}), 403
-    users = User.query.filter(
-        User.is_active.is_(True),
-        User.role != CONTRACT_EMPLOYEE,
-    ).order_by(User.company_name, User.full_name).all()
-    return jsonify([{
-        "id": user.id,
-        "full_name": user.full_name,
-        "employee_code": user.employee_code,
-        "company_name": user.company_name,
-        "role": user.role,
-    } for user in users])
-
-
-@bp.post("/routing")
-@jwt_required()
-def add_routing():
-    actor = _actor()
-    if actor.role not in ROUTING_ADMIN_ROLES:
-        return jsonify({"message": "Only HR Operations or Super Admin may manage approver routing."}), 403
-    payload = request.get_json(silent=True) or {}
-    company_name = (payload.get("company_name") or "").strip()
-    approver_id = payload.get("approver_user_id")
-    if not company_name or len(company_name) > 150:
-        return jsonify({"message": "A valid company name is required."}), 400
-    approver = db.session.get(User, approver_id) if isinstance(approver_id, int) else None
-    if approver is None or not approver.is_active or approver.role == CONTRACT_EMPLOYEE:
-        return jsonify({"message": "Select an active, eligible L2 / Director approver."}), 400
-    routing = ResignationRouting(
-        company_name=company_name,
-        approver_user_id=approver.id,
-        created_by=actor.id,
-    )
-    db.session.add(routing)
-    try:
-        db.session.commit()
-    except IntegrityError:
-        db.session.rollback()
-        return jsonify({"message": "This approver is already configured for the selected company."}), 409
-    except SQLAlchemyError:
-        db.session.rollback()
-        current_app.logger.exception("Resignation approver mapping could not be saved.")
-        return jsonify({"message": "Could not save this approver mapping. Please try again."}), 500
-    return jsonify({
-        "id": routing.id,
-        "company_name": routing.company_name,
-        "approver": _user_summary(routing.approver_user_id),
-    }), 201
-
-
-@bp.delete("/routing/<int:routing_id>")
-@jwt_required()
-def delete_routing(routing_id):
-    if _role() not in ROUTING_ADMIN_ROLES:
-        return jsonify({"message": "Only HR Operations or Super Admin may manage approver routing."}), 403
-    routing = ResignationRouting.query.get_or_404(routing_id)
-    db.session.delete(routing)
-    try:
-        db.session.commit()
-    except SQLAlchemyError:
-        db.session.rollback()
-        current_app.logger.exception("Resignation approver mapping could not be removed.")
-        return jsonify({"message": "Could not remove this approver mapping. Please try again."}), 500
-    return jsonify({"message": "Approver mapping removed."})

@@ -5,7 +5,12 @@ import AppLayout from "../components/AppLayout";
 import Badge from "../components/Badge";
 import Loader from "../components/Loader";
 import { useAuth } from "../context/AuthContext";
-import { ROLES, ROLE_LABELS } from "../config/roles";
+import {
+  CTC_HIGHER_OFFICIAL_ROLES,
+  CTC_MANAGEMENT_ROLES,
+  ROLES,
+  ROLE_LABELS,
+} from "../config/roles";
 import { DESIGNATION_OPTIONS } from "../config/employeeOptions";
 import EmployeeDetailModal from "../components/EmployeeDetailModal";
 import ManagerSelector from "../components/ManagerSelector";
@@ -36,9 +41,7 @@ export default function Employees() {
   const isSuperAdmin = user.role === ROLES.SUPER_ADMIN;
   const isHrOps = user.role === ROLES.HR_OPERATIONS || isSuperAdmin; // Super Admin has HR-Operations-level people admin
   const isManager = user.role === ROLES.MANAGER;
-  const canManageCtc = isHrOps || isManager
-    || user.role === ROLES.FINANCE_ACCOUNTS
-    || user.role === ROLES.OPERATIONS;
+  const canManageCtc = CTC_MANAGEMENT_ROLES.includes(user.role);
   const canOnboard = isHrOps || isManager;
   const [employees, setEmployees] = useState([]);
   const [resignationRequests, setResignationRequests] = useState([]);
@@ -61,6 +64,8 @@ export default function Employees() {
   });
   const [showForm, setShowForm] = useState(false);
   const [form, setForm] = useState(emptyForm);
+  const canSetNewEmployeeCtc = canManageCtc
+    && (isSuperAdmin || !CTC_HIGHER_OFFICIAL_ROLES.includes(form.role));
   const [error, setError] = useState("");
   const [selectedEmployeeId, setSelectedEmployeeId] = useState(null);
   const [showRemoved, setShowRemoved] = useState(false);
@@ -186,7 +191,7 @@ export default function Employees() {
     delete payload.custom_shift_end;
     if (form.employee_category === "") payload.employee_category = null;
     payload.department_id = form.department_id ? Number(form.department_id) : null;
-    if (!canManageCtc || String(form.annual_ctc).trim() === "") {
+    if (!canSetNewEmployeeCtc || String(form.annual_ctc).trim() === "") {
       delete payload.annual_ctc;
     } else {
       const annualCtc = Number(form.annual_ctc);
@@ -480,7 +485,7 @@ export default function Employees() {
                   <input type="date" value={form.date_of_joining} onChange={(e) => setForm({ ...form, date_of_joining: e.target.value })} />
                 </div>
               </div>
-              {canManageCtc && (
+              {canSetNewEmployeeCtc && (
                 <div className="form-field">
                   <label htmlFor="new-employee-annual-ctc">Annual CTC (₹)</label>
                   <input

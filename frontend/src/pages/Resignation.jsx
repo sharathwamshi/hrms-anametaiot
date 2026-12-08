@@ -8,12 +8,11 @@ import SmartTable from "../components/SmartTable";
 
 const HR_ROLES = [ROLES.HR, ROLES.HR_EXECUTIVE, ROLES.HR_OPERATIONS, ROLES.SUPER_ADMIN];
 const FINANCE_ROLES = [ROLES.FINANCE_ACCOUNTS, ROLES.SUPER_ADMIN];
-const ROUTING_ROLES = [ROLES.HR_OPERATIONS, ROLES.SUPER_ADMIN];
+const EXIT_ACCESS_ROLES = [ROLES.MANAGER, ROLES.FINANCE_ACCOUNTS, ROLES.SUPER_ADMIN];
 const TIMELINE = [
   ["employee", "Submitted"],
   ["manager", "Manager Approval"],
-  ["l2", "L2 / Director Approval"],
-  ["hr", "HR Review"],
+  ["super_admin", "Super Admin Review"],
   ["finance", "Finance Clearance"],
   ["exit", "Exit & Relieving"],
 ];
@@ -43,6 +42,12 @@ function Status({ value }) {
 }
 
 function ResignationTimeline({ resignation }) {
+  const stages = resignation.employee?.role === ROLES.SUPER_ADMIN
+    ? TIMELINE.filter(([key]) => key !== "super_admin")
+    : [ROLES.MANAGER, ROLES.FINANCE_ACCOUNTS, ROLES.HR, ROLES.HR_EXECUTIVE, ROLES.HR_OPERATIONS, ROLES.OPERATIONS]
+      .includes(resignation.employee?.role)
+      ? TIMELINE.filter(([key]) => key !== "manager")
+      : TIMELINE.filter(([key]) => key !== "super_admin");
   const revokedStage = resignation.status === "revoked"
     ? [...(resignation.history || [])].reverse().find((event) => event.event_type === "revoked")?.stage
     : null;
@@ -50,12 +55,12 @@ function ResignationTimeline({ resignation }) {
     ? resignation.withdrawal_previous_stage
     : revokedStage || resignation.current_stage;
   const activeStage = timelineStage
-    ? TIMELINE.findIndex(([key]) => key === timelineStage)
-    : TIMELINE.findIndex(([key]) => key === resignation.current_stage);
+    ? stages.findIndex(([key]) => key === timelineStage)
+    : stages.findIndex(([key]) => key === resignation.current_stage);
   const terminal = ["rejected", "withdrawn", "revoked", "completed"].includes(resignation.status);
   return (
     <ol className="resignation-timeline">
-      {TIMELINE.map(([key, title], index) => {
+      {stages.map(([key, title], index) => {
         const complete = resignation.status === "completed" || (terminal
           ? key === "employee" || index < Math.max(activeStage, 0)
           : index < activeStage);
@@ -87,8 +92,8 @@ function ResignationCard({ resignation, onDateChange, onWithdraw, onDocument, on
         <div><span>Exit choice</span><strong>{exitChoiceLabel(resignation.exit_choice)}</strong></div>
         <div><span>{resignation.exit_choice === "full_notice_buyback" ? "Full-notice date (if served)" : "Proposed last working date"}</span><strong>{shortDate(resignation.pending_revision?.proposed_last_working_date || resignation.proposed_last_working_date)}</strong></div>
         <div><span>Approved last working date</span><strong>{shortDate(resignation.approved_last_working_date)}</strong></div>
-        <div><span>Notice period</span><strong>{resignation.notice_period_days == null ? "Pending HR review" : `${resignation.notice_period_days} days`}</strong></div>
-        <div><span>Remaining notice period</span><strong>{resignation.exit_choice === "full_notice_buyback" ? "No countdown — full notice buyback" : resignation.remaining_notice_period_days == null ? "Starts after HR approval" : `${resignation.remaining_notice_period_days} days`}</strong></div>
+        <div><span>Notice period</span><strong>{resignation.notice_period_days == null ? "Pending approval" : `${resignation.notice_period_days} days${resignation.notice_period_months ? ` (${resignation.notice_period_months} months)` : ""}`}</strong></div>
+        <div><span>Remaining notice period</span><strong>{resignation.exit_choice === "full_notice_buyback" ? "No countdown — full notice buyback" : resignation.remaining_notice_period_days == null ? "Starts after approval" : `${resignation.remaining_notice_period_days} days`}</strong></div>
         {resignation.exit_choice === "full_notice_buyback" && (
           <>
             <div><span>Estimated buyback</span><strong>{formatMoney(resignation.buyback_estimated_amount)}</strong></div>
@@ -106,7 +111,7 @@ function ResignationCard({ resignation, onDateChange, onWithdraw, onDocument, on
         {resignation.document_available && <button className="btn btn-outline btn-sm" onClick={() => onDocument(resignation)}>Download supporting document</button>}
         {resignation.active_key && resignation.status !== "withdrawal_pending" && !["rejected", "withdrawn", "revoked", "completed"].includes(resignation.status) && (
           <>
-            {resignation.status === "manager_pending" && !resignation.pending_revision && (
+            {["manager_pending", "super_admin_pending"].includes(resignation.status) && !resignation.pending_revision && (
               <button className="btn btn-outline btn-sm" onClick={() => onEdit(resignation)}>Edit reason</button>
             )}
             {!resignation.pending_revision && (
@@ -224,7 +229,11 @@ function ResignationPolicyPanel({ onError, onNotice }) {
           <span>Company / unit</span>
           <select required value={companyName} onChange={(event) => setCompanyName(event.target.value)}>
             <option value="">Select company</option>
-            {companies.map((company) => <option key={company} value={company}>{company}</option>)}
+            {companies.map((company) => (
+              <option key={company} value={company}>
+                {company === "Ana Meta IoT" ? "Anameta IOT" : company}
+              </option>
+            ))}
           </select>
         </label>
         <label className="form-field">
@@ -251,15 +260,16 @@ export default function Resignation() {
   const userRole = user?.role || "";
   const isHr = HR_ROLES.includes(userRole);
   const isFinance = FINANCE_ROLES.includes(userRole);
-  const canConfigureRouting = ROUTING_ROLES.includes(userRole);
+  const canManageExit = isHr || EXIT_ACCESS_ROLES.includes(userRole);
+  const isHigherOfficial = [
+    ROLES.MANAGER, ROLES.FINANCE_ACCOUNTS, ROLES.HR_OPERATIONS, ROLES.OPERATIONS,
+    ROLES.HR, ROLES.HR_EXECUTIVE,
+  ].includes(userRole);
   const [tab, setTab] = useState("mine");
   const [myRequests, setMyRequests] = useState([]);
   const [queue, setQueue] = useState([]);
   const [selected, setSelected] = useState(null);
   const [organizationHistory, setOrganizationHistory] = useState([]);
-  const [routing, setRouting] = useState([]);
-  const [routingUsers, setRoutingUsers] = useState([]);
-  const [routingForm, setRoutingForm] = useState({ company_name: "", approver_user_id: "" });
   const [today, setToday] = useState("");
   const [policyQuote, setPolicyQuote] = useState(null);
   const [policyError, setPolicyError] = useState("");
@@ -295,23 +305,18 @@ export default function Resignation() {
         client.get("/resignations/context"),
       ];
       if (isHr || isFinance) requests.push(client.get("/resignations/history"));
-      if (canConfigureRouting) requests.push(client.get("/resignations/routing"), client.get("/resignations/routing/users"));
       const result = await Promise.all(requests);
       setMyRequests(result[0].data);
       setQueue(result[1].data);
       setToday(result[2].data.company_today);
       let index = 3;
       if (isHr || isFinance) setOrganizationHistory(result[index++].data);
-      if (canConfigureRouting) {
-        setRouting(result[index].data);
-        setRoutingUsers(result[index + 1].data);
-      }
     } catch (err) {
       setError(err?.response?.data?.message || "Could not load resignation information.");
     } finally {
       setLoading(false);
     }
-  }, [canConfigureRouting, isFinance, isHr, user?.id]);
+  }, [isFinance, isHr, user?.id]);
 
   useEffect(() => {
     if (!user) return;
@@ -365,7 +370,12 @@ export default function Resignation() {
     const body = new FormData();
     body.append("exit_choice", form.exit_choice);
     body.append("policy_version", String(policyQuote?.policy_version || ""));
-    body.append("proposed_last_working_date", policyQuote?.expected_last_working_date || "");
+    body.append(
+      "proposed_last_working_date",
+      form.exit_choice === "full_notice_buyback"
+        ? policyQuote?.buyback_expected_last_working_date || ""
+        : policyQuote?.expected_last_working_date || "",
+    );
     body.append("reason", form.reason);
     body.append("comments", form.comments);
     if (file) body.append("document", file);
@@ -452,8 +462,10 @@ export default function Resignation() {
     setSubmitting(true);
     setError("");
     const payload = { decision, comment: reviewComment };
-    if (item.current_stage === "hr" && decision === "approve") payload.approved_last_working_date = approvedDate;
-    if (item.current_stage === "hr" && decision === "approve" && item.exit_choice === "full_notice_buyback") {
+    if (["manager", "super_admin"].includes(item.current_stage) && decision === "approve") {
+      payload.approved_last_working_date = approvedDate;
+    }
+    if (["manager", "super_admin"].includes(item.current_stage) && decision === "approve" && item.exit_choice === "full_notice_buyback") {
       payload.buyback_calculation_verified = buybackCalculationVerified;
     }
     if (item.current_stage === "finance" && decision === "approve") {
@@ -517,10 +529,9 @@ export default function Resignation() {
       setSubmitting(false);
     }
   };
-  const canUpdateExitItem = (key) => (
-    (isHr && ["assets_returned", "system_access_revocation", "hr_clearance", "relieving_letter"].includes(key))
-    || (isFinance && key === "finance_clearance")
-  );
+  const canUpdateExitItem = (key) => EXIT_ACCESS_ROLES.includes(userRole)
+    || (isHr && ["assets_returned", "system_access_revocation", "hr_clearance", "relieving_letter"].includes(key))
+    || (isFinance && key === "finance_clearance");
 
   const downloadDocument = async (item) => {
     setError("");
@@ -539,42 +550,13 @@ export default function Resignation() {
     }
   };
 
-  const saveRouting = async (event) => {
-    event.preventDefault();
-    setError("");
-    try {
-      await client.post("/resignations/routing", {
-        ...routingForm,
-        approver_user_id: Number(routingForm.approver_user_id),
-      });
-      setRoutingForm({ ...routingForm, approver_user_id: "" });
-      setNotice("L2 / Director approver mapping added.");
-      const { data } = await client.get("/resignations/routing");
-      setRouting(data);
-    } catch (err) {
-      setError(err?.response?.data?.message || "Could not add the approver mapping.");
-    }
-  };
-
-  const deleteRouting = async (routingId) => {
-    setError("");
-    try {
-      await client.delete(`/resignations/routing/${routingId}`);
-      setRouting((items) => items.filter((item) => item.id !== routingId));
-      setNotice("Approver mapping removed.");
-    } catch (err) {
-      setError(err?.response?.data?.message || "Could not remove the approver mapping.");
-    }
-  };
-
   const tabs = [
     ["mine", "My Resignation"],
     ["history", "Resignation History"],
     ...((isHr || isFinance) ? [["organization", "Organization History"]] : []),
     ["approvals", "Approvals"],
-    ...(isHr ? [["exit", "Exit & Relieving"]] : []),
+    ...(canManageExit ? [["exit", "Exit & Relieving"]] : []),
     ...(isHr ? [["policy", "Exit Policy"]] : []),
-    ...(canConfigureRouting ? [["routing", "Approver Routing"]] : []),
   ];
   const exitRequests = queue.filter((item) => item.current_stage === "exit");
   const historyRows = tab === "organization" ? organizationHistory : myRequests;
@@ -628,11 +610,15 @@ export default function Resignation() {
                 ) : (
                   <section className="card resignation-form-card">
                     <h3>Submit resignation</h3>
-                    <p className="muted">Your request follows the Manager → L2 / Director → HR → Finance → Exit approval workflow.</p>
+                    <p className="muted">
+                      {isHigherOfficial
+                        ? "Your request is reviewed by Super Admin, then proceeds to Finance and Exit & Relieving."
+                        : "Your request follows the Manager → Finance → Exit & Relieving workflow."}
+                    </p>
                     {policyError && <p className="resignation-inline-note" role="alert">{policyError}</p>}
                     {policyQuote && (
                       <p className="muted">
-                        Company policy: {policyQuote.notice_period_days} notice days. Full-notice last working date: {shortDate(policyQuote.expected_last_working_date)}.
+                        Notice period: {policyQuote.notice_period_months ? `${policyQuote.notice_period_months} months (${policyQuote.notice_period_days} days)` : `${policyQuote.notice_period_days} days under company policy`}. Last working date: {shortDate(policyQuote.expected_last_working_date)}.
                       </p>
                     )}
                     <form onSubmit={submitResignation}>
@@ -667,7 +653,7 @@ export default function Resignation() {
                         </label>
                       </fieldset>
                       {form.exit_choice === "serve_full_notice" && policyQuote && (
-                        <p className="resignation-inline-note">Expected Last Working Day: {shortDate(policyQuote.expected_last_working_date)}. HR will verify and approve the final notice duration and date.</p>
+                        <p className="resignation-inline-note">Expected Last Working Day: {shortDate(policyQuote.expected_last_working_date)}. Your Manager or Super Admin will review the date.</p>
                       )}
                       {form.exit_choice === "full_notice_buyback" && policyQuote && (
                         <p className="resignation-inline-note">
@@ -778,46 +764,6 @@ export default function Resignation() {
                 )}
               </section>
             )}
-            {tab === "routing" && canConfigureRouting && (
-              <section className="card">
-                <h3>L2 / Director approver routing</h3>
-                <p className="muted">Approvers configured for each company can review at the L2 / Director stage.</p>
-                <form className="resignation-routing-form" onSubmit={saveRouting}>
-                  <label className="form-field">
-                    <span>Company / unit</span>
-                    <select required value={routingForm.company_name} onChange={(event) => setRoutingForm({ ...routingForm, company_name: event.target.value })}>
-                      <option value="">Select company</option>
-                      {[...new Set(routingUsers.map((person) => person.company_name))].map((company) => <option key={company} value={company}>{company}</option>)}
-                    </select>
-                  </label>
-                  <label className="form-field">
-                    <span>Approver</span>
-                    <select required value={routingForm.approver_user_id} onChange={(event) => setRoutingForm({ ...routingForm, approver_user_id: event.target.value })}>
-                      <option value="">Select approver</option>
-                      {routingUsers.filter((person) => !routingForm.company_name || person.company_name === routingForm.company_name).map((person) => (
-                        <option key={person.id} value={person.id}>{person.full_name} · {person.employee_code} ({person.role})</option>
-                      ))}
-                    </select>
-                  </label>
-                  <button className="btn btn-primary" type="submit">Add mapping</button>
-                </form>
-                {routing.length === 0 ? <p className="muted">No approver mappings are configured yet.</p> : (
-                  <div className="table-wrap">
-                    <SmartTable className="data-table resignation-table">
-                      <thead><tr><th>Company / unit</th><th>Approver</th><th>Role</th><th>Action</th></tr></thead>
-                      <tbody>{routing.map((item) => (
-                        <tr key={item.id}>
-                          <td>{item.company_name}</td>
-                          <td>{item.approver.full_name} · {item.approver.employee_code}</td>
-                          <td>{item.approver.role}</td>
-                          <td><button className="btn btn-outline btn-sm" onClick={() => deleteRouting(item.id)}>Remove</button></td>
-                        </tr>
-                      ))}</tbody>
-                    </SmartTable>
-                  </div>
-                )}
-              </section>
-            )}
             {tab === "policy" && isHr && (
               <ResignationPolicyPanel
                 onError={setError}
@@ -832,7 +778,7 @@ export default function Resignation() {
           <div className="modal-box resignation-modal" onClick={(event) => event.stopPropagation()}>
             <h3>Request a last working date change</h3>
             {error && <div className="login-error" role="alert">{error}</div>}
-            <p className="muted">The revised date will restart approval with your Manager.</p>
+            <p className="muted">The revised date will restart review with the first approver in your workflow.</p>
             <form onSubmit={requestDateChange}>
               <label className="form-field"><span>Proposed last working date</span><input type="date" required min={today} value={dateChangeForm.proposed_last_working_date} onChange={(event) => setDateChangeForm({ ...dateChangeForm, proposed_last_working_date: event.target.value })} /></label>
               <label className="form-field"><span>Reason for change</span><textarea rows="3" required maxLength="2000" value={dateChangeForm.reason} onChange={(event) => setDateChangeForm({ ...dateChangeForm, reason: event.target.value })} /></label>
@@ -846,7 +792,7 @@ export default function Resignation() {
           <div className="modal-box resignation-modal" onClick={(event) => event.stopPropagation()}>
             <h3>Edit resignation reason</h3>
             {error && <div className="login-error" role="alert">{error}</div>}
-            <p className="muted">You can edit these details while your request is awaiting its initial Manager review.</p>
+            <p className="muted">You can edit these details while your request is awaiting its initial review.</p>
             <form onSubmit={saveReason}>
               <label className="form-field"><span>Reason for resignation</span><textarea rows="4" required maxLength="5000" value={editReasonForm.reason} onChange={(event) => setEditReasonForm({ ...editReasonForm, reason: event.target.value })} /></label>
               <label className="form-field"><span>Additional comments <small>(optional)</small></span><textarea rows="3" maxLength="5000" value={editReasonForm.comments} onChange={(event) => setEditReasonForm({ ...editReasonForm, comments: event.target.value })} /></label>
@@ -866,22 +812,22 @@ export default function Resignation() {
               <div><span>Resignation date</span><strong>{shortDate(selected.resignation_date)}</strong></div>
               <div><span>{selected.exit_choice === "full_notice_buyback" ? "Full-notice date (if served)" : "Proposed last day"}</span><strong>{shortDate(selected.pending_revision?.proposed_last_working_date || selected.proposed_last_working_date)}</strong></div>
               <div><span>Approved last day</span><strong>{shortDate(selected.approved_last_working_date)}</strong></div>
-              <div><span>Notice period</span><strong>{selected.notice_period_days == null ? "Pending" : `${selected.notice_period_days} days`}</strong></div>
+              <div><span>Notice period</span><strong>{selected.notice_period_days == null ? "Pending" : `${selected.notice_period_days} days${selected.notice_period_months ? ` (${selected.notice_period_months} months)` : ""}`}</strong></div>
             </div>
             {selected.exit_choice === "full_notice_buyback" && (
               <div className="resignation-inline-note">
                 <p>Estimated full buyback: <strong>{formatMoney(selected.buyback_estimated_amount)}</strong> for {selected.buyback_unserved_days} days.</p>
                 <p>Calculation: annual CTC {formatMoney(selected.exit_policy_snapshot?.annual_ctc)} ÷ {selected.exit_policy_snapshot?.buyback_daily_divisor} × {selected.exit_policy_snapshot?.buyback_multiplier} × {selected.buyback_unserved_days} full notice days.</p>
-                <p>Calculation verification: {selected.buyback_calculation_verified_at ? "Verified by HR" : "Pending HR review"} · Payment: {labelStatus(selected.buyback_payment_status) || "pending"}{selected.buyback_payment_reference ? ` · Reference ${selected.buyback_payment_reference}` : ""}</p>
+                <p>Calculation verification: {selected.buyback_calculation_verified_at ? "Verified by the first approver" : "Pending first-approver review"} · Payment: {labelStatus(selected.buyback_payment_status) || "pending"}{selected.buyback_payment_reference ? ` · Reference ${selected.buyback_payment_reference}` : ""}</p>
                 <p>Finance sets the Last Working Day on the date payment is verified and cleared; no notice countdown applies to a full buyback.</p>
               </div>
             )}
             <div className="resignation-reason"><strong>Reason</strong><p>{selected.pending_revision?.reason || selected.reason}</p></div>
             {selected.document_available && <button className="btn btn-outline btn-sm" onClick={() => downloadDocument(selected)}>Download supporting document</button>}
-            {selected.current_stage === "hr" && selected.exit_choice !== "full_notice_buyback" && (
-              <label className="form-field"><span>HR-approved last working date</span><input type="date" min={selected.exit_policy_snapshot?.expected_last_working_date || today} value={approvedDate} disabled={!!selected.pending_revision} onChange={(event) => setApprovedDate(event.target.value)} /></label>
+            {["manager", "super_admin"].includes(selected.current_stage) && selected.exit_choice !== "full_notice_buyback" && (
+              <label className="form-field"><span>Approved last working date</span><input type="date" min={selected.exit_policy_snapshot?.expected_last_working_date || today} value={approvedDate} disabled={!!selected.pending_revision} onChange={(event) => setApprovedDate(event.target.value)} /></label>
             )}
-            {selected.current_stage === "hr" && selected.exit_choice === "full_notice_buyback" && (
+            {["manager", "super_admin"].includes(selected.current_stage) && selected.exit_choice === "full_notice_buyback" && (
               <label className="form-field">
                 <span>
                   <input type="checkbox" checked={buybackCalculationVerified} onChange={(event) => setBuybackCalculationVerified(event.target.checked)} />
@@ -916,7 +862,7 @@ export default function Resignation() {
             )}
             {selected.status === "withdrawal_pending" && <p className="resignation-inline-note">The employee requested withdrawal; approve or reject with a comment.</p>}
             {selected.current_stage !== "exit" && (
-              <label className="form-field"><span>{selected.current_stage === "manager" || selected.current_stage === "l2" ? "Review comments (required on rejection)" : "Comments (required on rejection)"}</span><textarea rows="3" value={reviewComment} onChange={(event) => setReviewComment(event.target.value)} /></label>
+              <label className="form-field"><span>Review comments (required on rejection)</span><textarea rows="3" value={reviewComment} onChange={(event) => setReviewComment(event.target.value)} /></label>
             )}
             {selected.current_stage === "exit" && selected.checklist?.length > 0 && (
               <div className="resignation-checklist">
@@ -928,7 +874,7 @@ export default function Resignation() {
             {selected.current_stage === "exit" && selected.checklist?.some((item) => item.status !== "completed") && (
               <p className="muted">Complete each item in the Exit & Relieving tab before the resignation is closed.</p>
             )}
-            {selected.status === "withdrawal_pending" || ["manager", "l2", "hr", "finance"].includes(selected.current_stage) ? (
+            {selected.status === "withdrawal_pending" || ["manager", "super_admin", "finance"].includes(selected.current_stage) ? (
               <div className="form-actions resignation-review-actions">
                 <button className="btn btn-outline" onClick={() => setSelected(null)}>Close</button>
                 {isHr && selected.employee_id !== user.id && selected.active_key
@@ -940,7 +886,7 @@ export default function Resignation() {
                 <button
                   className="btn btn-primary"
                   disabled={submitting
-                    || (selected.current_stage === "hr" && selected.exit_choice === "full_notice_buyback" && !buybackCalculationVerified)
+                    || (["manager", "super_admin"].includes(selected.current_stage) && selected.exit_choice === "full_notice_buyback" && !buybackCalculationVerified)
                     || (selected.current_stage === "finance" && selected.exit_choice === "full_notice_buyback" && (!buybackPaymentVerified || !financeForm.buyback_payment_reference?.trim()))}
                   onClick={() => decideRequest(selected, "approve")}
                 >
