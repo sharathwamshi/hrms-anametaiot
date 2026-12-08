@@ -26,7 +26,10 @@ from app.models.payroll import SalaryStructure
 from app.models.resignation import (
     ResignationChecklistItem, ResignationPolicy, ResignationRequest,
 )
-from app.roles import EMPLOYEE, FINANCE_ACCOUNTS, HR_OPERATIONS, MANAGER, SUPER_ADMIN
+from app.roles import (
+    CONTRACT_EMPLOYEE, EMPLOYEE, FINANCE_ACCOUNTS, HR_OPERATIONS, MANAGER,
+    SUPER_ADMIN,
+)
 from app.utils.company_time import company_today
 
 
@@ -401,6 +404,17 @@ class ResignationWorkflowTests(unittest.TestCase):
     def test_company_policy_configuration_and_missing_policy_blocks_submission(self):
         forbidden = self.client.get("/api/resignations/policy", headers=self.employee_headers)
         self.assertEqual(forbidden.status_code, 403)
+        forbidden_save = self.client.put(
+            "/api/resignations/policy",
+            headers=self.employee_headers,
+            json={
+                "company_name": self.employee.company_name,
+                "notice_period_days": 30,
+                "buyback_daily_divisor": 365,
+                "buyback_multiplier": "1.0",
+            },
+        )
+        self.assertEqual(forbidden_save.status_code, 403)
         listed = self.client.get("/api/resignations/policy", headers=self.hr_headers)
         self.assertIn("Ana Meta IoT", listed.get_json()["companies"])
 
@@ -434,6 +448,44 @@ class ResignationWorkflowTests(unittest.TestCase):
         self.assertEqual(blocked.status_code, 409)
         self.assertIn("not been configured", blocked.get_json()["message"])
         self.assertEqual(ResignationRequest.query.count(), 0)
+
+    def test_manager_and_finance_can_manage_company_policy_but_contract_employees_cannot(self):
+        manager_list = self.client.get("/api/resignations/policy", headers=self.manager_headers)
+        finance_list = self.client.get("/api/resignations/policy", headers=self.finance_headers)
+        self.assertEqual(manager_list.status_code, 200)
+        self.assertEqual(finance_list.status_code, 200)
+
+        payload = {
+            "company_name": self.employee.company_name,
+            "notice_period_days": 45,
+            "buyback_daily_divisor": 360,
+            "buyback_multiplier": "1.25",
+        }
+        manager_save = self.client.put(
+            "/api/resignations/policy",
+            headers=self.manager_headers,
+            json=payload,
+        )
+        self.assertEqual(manager_save.status_code, 200, manager_save.get_json())
+        payload["notice_period_days"] = 60
+        finance_save = self.client.put(
+            "/api/resignations/policy",
+            headers=self.finance_headers,
+            json=payload,
+        )
+        self.assertEqual(finance_save.status_code, 200, finance_save.get_json())
+
+        contract_employee = self._user("CTR", "Contract Employee", CONTRACT_EMPLOYEE)
+        db.session.commit()
+        contract_headers = self._headers(contract_employee)
+        contract_list = self.client.get("/api/resignations/policy", headers=contract_headers)
+        contract_save = self.client.put(
+            "/api/resignations/policy",
+            headers=contract_headers,
+            json=payload,
+        )
+        self.assertEqual(contract_list.status_code, 403)
+        self.assertEqual(contract_save.status_code, 403)
 
     def test_incomplete_legacy_policy_returns_clear_error_until_hr_configures_it(self):
         policy = ResignationPolicy.query.filter_by(company_name=self.employee.company_name).first()

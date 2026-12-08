@@ -18,7 +18,9 @@ export const ROLES = {
   OPERATIONS: "operations",
 };
 export const ALL_ROLES = Object.values(ROLES);
-export const PAYROLL_MANAGEMENT_ROLES = [ROLES.FINANCE_ACCOUNTS, ROLES.OPERATIONS];
+export const RESIGNATION_POLICY_ROLES = ALL_ROLES.filter(
+  (role) => ![ROLES.EMPLOYEE, ROLES.CONTRACT_EMPLOYEE].includes(role),
+);
 export const CTC_MANAGEMENT_ROLES = [
   ROLES.HR_OPERATIONS,
   ROLES.SUPER_ADMIN,

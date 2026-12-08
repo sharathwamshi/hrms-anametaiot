@@ -17,8 +17,9 @@ from app.models.resignation import (
     ResignationPolicy, ResignationRequest,
 )
 from app.roles import (
-    CONTRACT_EMPLOYEE, CTC_HIGHER_OFFICIAL_ROLES, FINANCE_ACCOUNTS,
-    HR, HR_EXECUTIVE, HR_OPERATIONS, MANAGER, OPERATIONS, SUPER_ADMIN,
+    ALL_ROLES, CONTRACT_EMPLOYEE, CTC_HIGHER_OFFICIAL_ROLES, EMPLOYEE,
+    FINANCE_ACCOUNTS, HR, HR_EXECUTIVE, HR_OPERATIONS, MANAGER, OPERATIONS,
+    SUPER_ADMIN,
 )
 from app.utils.company_time import company_today, utc_now_naive
 from app.utils.companies import PAYROLL_COMPANIES
@@ -30,6 +31,7 @@ HR_ROLES = {HR, HR_EXECUTIVE, HR_OPERATIONS, SUPER_ADMIN}
 FINANCE_ROLES = {FINANCE_ACCOUNTS, SUPER_ADMIN}
 EXIT_ACCESS_ROLES = {MANAGER, FINANCE_ACCOUNTS, SUPER_ADMIN}
 HIGHER_OFFICIAL_RESIGNATION_ROLES = set(CTC_HIGHER_OFFICIAL_ROLES) | {OPERATIONS}
+POLICY_MANAGEMENT_ROLES = set(ALL_ROLES) - {EMPLOYEE, CONTRACT_EMPLOYEE}
 ALLOWED_EXTENSIONS = {".pdf", ".doc", ".docx"}
 MIME_TYPES = {
     ".pdf": "application/pdf",
@@ -578,8 +580,8 @@ def resignation_policy_quote():
 @jwt_required()
 def list_resignation_policies():
     actor = _actor()
-    if actor is None or actor.role not in HR_ROLES:
-        return jsonify({"message": "Only authorized HR or Super Admin users may manage resignation policy."}), 403
+    if actor is None or actor.role not in POLICY_MANAGEMENT_ROLES:
+        return jsonify({"message": "Only non-employee users may manage resignation policy."}), 403
     companies = [
         row[0] for row in db.session.query(User.company_name)
         .filter(User.is_active.is_(True), User.company_name.isnot(None))
@@ -596,8 +598,8 @@ def list_resignation_policies():
 @jwt_required()
 def save_resignation_policy():
     actor = _actor()
-    if actor is None or actor.role not in HR_ROLES:
-        return jsonify({"message": "Only authorized HR or Super Admin users may manage resignation policy."}), 403
+    if actor is None or actor.role not in POLICY_MANAGEMENT_ROLES:
+        return jsonify({"message": "Only non-employee users may manage resignation policy."}), 403
     payload = request.get_json(silent=True) or {}
     company_name = payload.get("company_name")
     if not isinstance(company_name, str) or not company_name.strip() or len(company_name.strip()) > 150:
