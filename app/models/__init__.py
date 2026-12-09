@@ -4,7 +4,9 @@ from app.models.attendance import (
     Attendance, AttendanceRegularizationReason, AttendanceRegularizationRequest,
     Holiday, OfficeLocation, WorkLocation, DeviceToken, AttendanceSession,
 )
-from app.models.notification import AttendanceNotificationSettings, AttendanceReminderRun
+from app.models.notification import (
+    AppNotification, AttendanceNotificationSettings, AttendanceReminderRun,
+)
 from app.models.leave import LeaveType, LeaveBalance, LeaveRequest, LeaveEntitlementAudit
 from app.models.payroll import (
     SalaryStructure, Payslip, CompanyPayslipTemplate, PayslipRevision, PayrollAuditLog,
@@ -32,7 +34,7 @@ __all__ = [
     "User", "Department",
     "Attendance",
     "AttendanceRegularizationRequest",
-    "AttendanceNotificationSettings", "AttendanceReminderRun",
+    "AppNotification", "AttendanceNotificationSettings", "AttendanceReminderRun",
     "WorkLocation",
     "LeaveType", "LeaveBalance", "LeaveRequest", "LeaveEntitlementAudit",
     "SalaryStructure", "Payslip", "CompanyPayslipTemplate", "PayslipRevision", "PayrollAuditLog", "SalaryTemplate",

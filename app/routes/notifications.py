@@ -5,7 +5,7 @@ from flask import Blueprint, request, jsonify
 from flask_jwt_extended import jwt_required, get_jwt, get_jwt_identity
 
 from app.extensions import db
-from app.models import AttendanceNotificationSettings, DeviceToken
+from app.models import AppNotification, AttendanceNotificationSettings, DeviceToken
 from app.roles import MANAGER, SUPER_ADMIN
 
 bp = Blueprint("notifications", __name__, url_prefix="/api/notifications")
@@ -39,6 +39,42 @@ def _notification_admin_required():
     if get_jwt().get("role") not in _NOTIFICATION_ADMIN_ROLES:
         return jsonify({"message": "Only a Manager or Super Admin can manage notification settings."}), 403
     return None
+
+
+@bp.get("/inbox")
+@jwt_required()
+def list_notification_inbox():
+    user_id = int(get_jwt_identity())
+    notifications = AppNotification.query.filter_by(user_id=user_id).order_by(
+        AppNotification.created_at.desc(), AppNotification.id.desc()
+    ).all()
+    unread_count = AppNotification.query.filter_by(user_id=user_id, read_at=None).count()
+    return jsonify({
+        "items": [notification.to_dict() for notification in notifications],
+        "unread_count": unread_count,
+    })
+
+
+@bp.put("/inbox/read-all")
+@jwt_required()
+def mark_notification_inbox_read():
+    user_id = int(get_jwt_identity())
+    AppNotification.query.filter_by(user_id=user_id, read_at=None).update(
+        {"read_at": datetime.utcnow()}, synchronize_session=False
+    )
+    db.session.commit()
+    return jsonify({"message": "Notifications marked as read."})
+
+
+@bp.put("/inbox/<int:notification_id>/read")
+@jwt_required()
+def mark_notification_read(notification_id):
+    user_id = int(get_jwt_identity())
+    notification = AppNotification.query.filter_by(id=notification_id, user_id=user_id).first_or_404()
+    if notification.read_at is None:
+        notification.read_at = datetime.utcnow()
+        db.session.commit()
+    return jsonify(notification.to_dict())
 
 
 @bp.get("/settings")
