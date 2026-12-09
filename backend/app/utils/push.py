@@ -10,9 +10,10 @@ the push itself fails or Expo's service is unreachable).
 import logging
 import requests
 from flask import current_app
+from sqlalchemy.orm import Session
 
 from app.extensions import db
-from app.models import AttendanceNotificationSettings, DeviceToken
+from app.models import AppNotification, AttendanceNotificationSettings, DeviceToken
 
 logger = logging.getLogger(__name__)
 EXPO_PUSH_URL = "https://exp.host/--/api/v2/push/send"
@@ -34,22 +35,31 @@ _SETTING_BY_NOTIFICATION_TYPE = {
 
 
 def send_push(user_ids, title, body, data=None):
-    """Push `title`/`body` to every device registered to any of `user_ids`.
-    `user_ids` may be a single id or a list. Silently does nothing if push is
-    disabled, the user has no registered device, or sending fails."""
+    """Save an in-app notification and push it to registered devices."""
     if not user_ids:
         return False
     if isinstance(user_ids, int):
         user_ids = [user_ids]
-    if not current_app.config.get("EXPO_PUSH_ENABLED", True):
-        logger.info("Push disabled — would have sent %r to users %s", title, user_ids)
-        return False
     setting_field = _SETTING_BY_NOTIFICATION_TYPE.get((data or {}).get("type"))
     if setting_field:
         settings = AttendanceNotificationSettings.query.filter_by(id=1).first()
         if settings is not None and not getattr(settings, setting_field):
             logger.info("Notification type %s is disabled by attendance notification settings.", (data or {}).get("type"))
             return False
+
+    try:
+        with Session(db.engine) as inbox_session:
+            inbox_session.add_all([
+                AppNotification(user_id=user_id, title=title[:200], body=body, data=data or {})
+                for user_id in set(user_ids)
+            ])
+            inbox_session.commit()
+    except Exception:
+        logger.exception("Could not save notification for users %s", user_ids)
+
+    if not current_app.config.get("EXPO_PUSH_ENABLED", True):
+        logger.info("Push disabled — saved in-app notification %r for users %s", title, user_ids)
+        return False
 
     tokens = [t.token for t in DeviceToken.query.filter(DeviceToken.user_id.in_(user_ids)).all()]
     if not tokens:
