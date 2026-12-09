@@ -585,13 +585,14 @@ in the UI:
   stored in `vendor_agreement_reminders`; reminder keys include the expiry date, so changing
   the agreement expiry produces a new reminder schedule. Failed sends can be retried.
 
-The reminder-history and company-association structures require manual migrations. Do not
+The reminder-history, company-association, and mobile notification inbox structures require manual migrations. Do not
 edit either schema snapshot or run these against an unintended database:
 
 ```bash
 cd backend
 mysql --host=localhost --port=3306 --user=root --password anametaiot_hrms < migration_vendor_agreement_reminders.sql
 mysql --host=localhost --port=3306 --user=root --password anametaiot_hrms < migration_vendor_companies.sql
+mysql --host=localhost --port=3306 --user=root --password anametaiot_hrms < migration_app_notifications.sql
 ```
 
 Use the configured database host, user and database name in production; MySQL prompts
