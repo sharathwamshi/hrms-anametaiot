@@ -27,7 +27,9 @@ from app.models.mocktest import (
 )
 from app.models.misc import Announcement, Asset
 from app.models.poll import Poll, PollOption, PollVote, PollRound
-from app.models.notification import AttendanceNotificationSettings, AttendanceReminderRun
+from app.models.notification import (
+    AppNotification, AttendanceNotificationSettings, AttendanceReminderRun,
+)
 from app.models.admin import AuditLog, OrgSetting, ImpersonationSession
 from app.models.resignation import (
     ResignationPolicy, ResignationRequest, ResignationDateRevision, ResignationRouting,
@@ -39,7 +41,7 @@ __all__ = [
     "Attendance",
     "AttendanceRegularizationRequest",
     "AttendanceWfhReason",
-    "AttendanceNotificationSettings", "AttendanceReminderRun",
+    "AppNotification", "AttendanceNotificationSettings", "AttendanceReminderRun",
     "WorkLocation",
     "LeaveType", "LeaveBalance", "LeaveRequest", "LeaveReviewHistory", "LeaveEntitlementAudit",
     "SalaryStructure", "Payslip", "CompanyPayslipTemplate", "PayslipRevision", "PayrollAuditLog", "SalaryTemplate",

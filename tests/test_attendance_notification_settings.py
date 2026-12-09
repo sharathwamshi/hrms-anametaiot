@@ -16,7 +16,7 @@ class TestConfig(Config):
 
 from app import create_app
 from app.extensions import db
-from app.models import AttendanceNotificationSettings, AttendanceReminderRun, DeviceToken, User
+from app.models import AppNotification, AttendanceNotificationSettings, AttendanceReminderRun, DeviceToken, User
 from app.roles import EMPLOYEE, MANAGER, SUPER_ADMIN
 from app.utils.company_time import company_today
 from app.utils.push import send_push
@@ -137,6 +137,48 @@ with app.app_context():
             send_push(employee.id, "Insurance", "Expiry", data={"type": "insurance_expiry"}) is True
             and post.called,
         )
+
+    inbox = client.get("/api/notifications/inbox", headers=employee_headers)
+    inbox_data = inbox.get_json()
+    check(
+        "pushed events are available in the user's in-app inbox",
+        inbox.status_code == 200
+        and inbox_data["unread_count"] == 1
+        and inbox_data["items"][0]["title"] == "Insurance"
+        and inbox_data["items"][0]["data"]["type"] == "insurance_expiry",
+        inbox_data,
+    )
+    notification_id = inbox_data["items"][0]["id"]
+    check(
+        "a different user cannot mark another user's notification as read",
+        client.put(
+            f"/api/notifications/inbox/{notification_id}/read",
+            headers=manager_headers,
+        ).status_code == 404,
+    )
+    check(
+        "the owner can mark an inbox notification as read",
+        client.put(
+            f"/api/notifications/inbox/{notification_id}/read",
+            headers=employee_headers,
+        ).status_code == 200,
+    )
+    check(
+        "the unread count reflects read status",
+        client.get("/api/notifications/inbox", headers=employee_headers).get_json()["unread_count"] == 0,
+    )
+    app.config["EXPO_PUSH_ENABLED"] = False
+    send_push(employee.id, "Clock-in reminder", "Please clock in.", data={"type": "clock_in_reminder"})
+    app.config["EXPO_PUSH_ENABLED"] = True
+    check(
+        "in-app notifications are saved even when push delivery is disabled",
+        client.get("/api/notifications/inbox", headers=employee_headers).get_json()["unread_count"] == 1,
+    )
+    client.put("/api/notifications/inbox/read-all", headers=employee_headers)
+    check(
+        "the owner can mark all inbox notifications as read",
+        client.get("/api/notifications/inbox", headers=employee_headers).get_json()["unread_count"] == 0,
+    )
 
     settings.clock_in_reminder_enabled = True
     settings.clock_in_reminder_time = time(0, 0)

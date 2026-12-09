@@ -24,9 +24,12 @@ from app.extensions import db
 from app.models import Department, User
 from app.models.payroll import SalaryStructure
 from app.models.resignation import (
-    ResignationChecklistItem, ResignationPolicy, ResignationRequest, ResignationRouting,
+    ResignationChecklistItem, ResignationPolicy, ResignationRequest,
 )
-from app.roles import EMPLOYEE, FINANCE_ACCOUNTS, HR_OPERATIONS, MANAGER
+from app.roles import (
+    CONTRACT_EMPLOYEE, EMPLOYEE, FINANCE_ACCOUNTS, HR_OPERATIONS, MANAGER,
+    SUPER_ADMIN,
+)
 from app.utils.company_time import company_today
 
 
@@ -45,14 +48,9 @@ class ResignationWorkflowTests(unittest.TestCase):
         self.other_manager = self._user("OMGR", "Other Manager", MANAGER)
         self.hr = self._user("HR", "HR Operations", HR_OPERATIONS)
         self.finance = self._user("FIN", "Finance", FINANCE_ACCOUNTS)
-        self.l2 = self._user("L2", "L2 Approver", EMPLOYEE)
+        self.super_admin = self._user("SA", "Super Admin", SUPER_ADMIN, self.manager.id)
         self.employee = self._user("EMP", "Employee", EMPLOYEE, self.manager.id)
         self.outsider = self._user("OUT", "Outsider", EMPLOYEE, self.other_manager.id)
-        db.session.add(ResignationRouting(
-            company_name=self.employee.company_name,
-            approver_user_id=self.l2.id,
-            created_by=self.hr.id,
-        ))
         db.session.add(ResignationPolicy(
             company_name=self.employee.company_name,
             notice_period_days=30,
@@ -64,11 +62,12 @@ class ResignationWorkflowTests(unittest.TestCase):
         db.session.commit()
         self.client = self.app.test_client()
         self.employee_headers = self._headers(self.employee)
+        self.outsider_headers = self._headers(self.outsider)
         self.manager_headers = self._headers(self.manager)
         self.other_manager_headers = self._headers(self.other_manager)
         self.hr_headers = self._headers(self.hr)
         self.finance_headers = self._headers(self.finance)
-        self.l2_headers = self._headers(self.l2)
+        self.super_admin_headers = self._headers(self.super_admin)
 
     def tearDown(self):
         db.session.remove()
@@ -194,21 +193,9 @@ class ResignationWorkflowTests(unittest.TestCase):
         self.assertEqual(wrong_manager.status_code, 403)
 
         self.assertEqual(self.client.get("/api/resignations/queue", headers=self.manager_headers).get_json()[0]["id"], resignation_id)
-        for headers, expected_stage in (
-            (self.manager_headers, "l2"),
-            (self.l2_headers, "hr"),
-        ):
-            response = self.client.post(
-                f"/api/resignations/{resignation_id}/decision",
-                headers=headers,
-                json={"decision": "approve"},
-            )
-            self.assertEqual(response.status_code, 200, response.get_json())
-            self.assertEqual(response.get_json()["current_stage"], expected_stage)
-
         too_early = self.client.post(
             f"/api/resignations/{resignation_id}/decision",
-            headers=self.hr_headers,
+            headers=self.manager_headers,
             json={
                 "decision": "approve",
                 "approved_last_working_date": (company_today() + timedelta(days=29)).isoformat(),
@@ -218,7 +205,7 @@ class ResignationWorkflowTests(unittest.TestCase):
         end_date = (company_today() + timedelta(days=30)).isoformat()
         response = self.client.post(
             f"/api/resignations/{resignation_id}/decision",
-            headers=self.hr_headers,
+            headers=self.manager_headers,
             json={"decision": "approve", "approved_last_working_date": end_date},
         )
         self.assertEqual(response.status_code, 200, response.get_json())
@@ -257,12 +244,12 @@ class ResignationWorkflowTests(unittest.TestCase):
         self.assertEqual(response.get_json()["current_stage"], "exit")
         self.assertEqual(response.get_json()["finance"]["final_settlement_status"], "cleared")
 
-        denied = self.client.patch(
+        manager_exit_access = self.client.patch(
             f"/api/resignations/{resignation_id}/checklist/knowledge_transfer",
             headers=self.manager_headers,
             json={"status": "completed"},
         )
-        self.assertEqual(denied.status_code, 403)
+        self.assertEqual(manager_exit_access.status_code, 200, manager_exit_access.get_json())
         employee_headers = self.employee_headers
         hr_items = {
             "assets_returned", "system_access_revocation",
@@ -278,7 +265,7 @@ class ResignationWorkflowTests(unittest.TestCase):
         for key in hr_items:
             response = self.client.patch(
                 f"/api/resignations/{resignation_id}/checklist/{key}",
-                headers=self.hr_headers,
+                headers=self.manager_headers,
                 json={"status": "completed"},
             )
             self.assertEqual(response.status_code, 200, response.get_json())
@@ -364,18 +351,13 @@ class ResignationWorkflowTests(unittest.TestCase):
         self.assertEqual(changed.get_json()["status"], "manager_pending")
         self.assertEqual(changed.get_json()["proposed_last_working_date"], data["proposed_last_working_date"])
 
-        self.client.post(
-            f"/api/resignations/{resignation_id}/decision",
-            headers=self.manager_headers,
-            json={"decision": "approve"},
-        )
         rejected_revision = self.client.post(
             f"/api/resignations/{resignation_id}/decision",
-            headers=self.l2_headers,
+            headers=self.manager_headers,
             json={"decision": "reject", "comment": "Please revise the extension."},
         )
         self.assertEqual(rejected_revision.status_code, 200, rejected_revision.get_json())
-        self.assertEqual(rejected_revision.get_json()["current_stage"], "l2")
+        self.assertEqual(rejected_revision.get_json()["current_stage"], "finance")
         self.assertIsNone(rejected_revision.get_json()["pending_revision"])
 
         withdrawal = self.client.post(
@@ -392,18 +374,16 @@ class ResignationWorkflowTests(unittest.TestCase):
         self.assertEqual(denied_withdrawal.status_code, 403)
         approved_withdrawal = self.client.post(
             f"/api/resignations/{resignation_id}/withdrawal-decision",
-            headers=self.l2_headers,
+            headers=self.finance_headers,
             json={"decision": "approve"},
         )
         self.assertEqual(approved_withdrawal.status_code, 200, approved_withdrawal.get_json())
         self.assertEqual(approved_withdrawal.get_json()["status"], "withdrawn")
         self.assertEqual(self.employee.employment_status, "active")
 
-    def test_routing_admin_access_and_rejection_comment(self):
-        response = self.client.get("/api/resignations/routing", headers=self.employee_headers)
-        self.assertEqual(response.status_code, 403)
+    def test_l2_routing_is_removed_and_rejection_comment_is_required(self):
         response = self.client.get("/api/resignations/routing", headers=self.hr_headers)
-        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.status_code, 404)
         submitted = self._submit()
         resignation_id = submitted.get_json()["id"]
         missing_comment = self.client.post(
@@ -424,6 +404,19 @@ class ResignationWorkflowTests(unittest.TestCase):
     def test_company_policy_configuration_and_missing_policy_blocks_submission(self):
         forbidden = self.client.get("/api/resignations/policy", headers=self.employee_headers)
         self.assertEqual(forbidden.status_code, 403)
+        forbidden_save = self.client.put(
+            "/api/resignations/policy",
+            headers=self.employee_headers,
+            json={
+                "company_name": self.employee.company_name,
+                "notice_period_days": 30,
+                "buyback_daily_divisor": 365,
+                "buyback_multiplier": "1.0",
+            },
+        )
+        self.assertEqual(forbidden_save.status_code, 403)
+        listed = self.client.get("/api/resignations/policy", headers=self.hr_headers)
+        self.assertIn("Ana Meta IoT", listed.get_json()["companies"])
 
         updated = self.client.put(
             "/api/resignations/policy",
@@ -456,6 +449,44 @@ class ResignationWorkflowTests(unittest.TestCase):
         self.assertIn("not been configured", blocked.get_json()["message"])
         self.assertEqual(ResignationRequest.query.count(), 0)
 
+    def test_manager_and_finance_can_manage_company_policy_but_contract_employees_cannot(self):
+        manager_list = self.client.get("/api/resignations/policy", headers=self.manager_headers)
+        finance_list = self.client.get("/api/resignations/policy", headers=self.finance_headers)
+        self.assertEqual(manager_list.status_code, 200)
+        self.assertEqual(finance_list.status_code, 200)
+
+        payload = {
+            "company_name": self.employee.company_name,
+            "notice_period_days": 45,
+            "buyback_daily_divisor": 360,
+            "buyback_multiplier": "1.25",
+        }
+        manager_save = self.client.put(
+            "/api/resignations/policy",
+            headers=self.manager_headers,
+            json=payload,
+        )
+        self.assertEqual(manager_save.status_code, 200, manager_save.get_json())
+        payload["notice_period_days"] = 60
+        finance_save = self.client.put(
+            "/api/resignations/policy",
+            headers=self.finance_headers,
+            json=payload,
+        )
+        self.assertEqual(finance_save.status_code, 200, finance_save.get_json())
+
+        contract_employee = self._user("CTR", "Contract Employee", CONTRACT_EMPLOYEE)
+        db.session.commit()
+        contract_headers = self._headers(contract_employee)
+        contract_list = self.client.get("/api/resignations/policy", headers=contract_headers)
+        contract_save = self.client.put(
+            "/api/resignations/policy",
+            headers=contract_headers,
+            json=payload,
+        )
+        self.assertEqual(contract_list.status_code, 403)
+        self.assertEqual(contract_save.status_code, 403)
+
     def test_incomplete_legacy_policy_returns_clear_error_until_hr_configures_it(self):
         policy = ResignationPolicy.query.filter_by(company_name=self.employee.company_name).first()
         policy.buyback_daily_divisor = None
@@ -487,7 +518,7 @@ class ResignationWorkflowTests(unittest.TestCase):
         self.assertEqual(repaired_quote.status_code, 200, repaired_quote.get_json())
         self.assertTrue(repaired_quote.get_json()["buyback_available"])
 
-    def test_full_notice_buyback_requires_hr_and_finance_verification(self):
+    def test_full_notice_buyback_requires_first_approver_and_finance_verification(self):
         submitted = self._submit(
             exit_choice="full_notice_buyback",
             extra={"buyback_estimated_amount": "0.01", "buyback_unserved_days": "1"},
@@ -516,33 +547,25 @@ class ResignationWorkflowTests(unittest.TestCase):
             f"/api/resignations/{resignation_id}",
             headers=self.manager_headers,
         )
-        self.assertIsNone(manager_view.get_json()["buyback_estimated_amount"])
-        self.assertNotIn("annual_ctc", manager_view.get_json()["exit_policy_snapshot"])
+        self.assertEqual(manager_view.get_json()["buyback_estimated_amount"], "98630.14")
+        self.assertIn("annual_ctc", manager_view.get_json()["exit_policy_snapshot"])
 
-        for headers in (self.manager_headers, self.l2_headers):
-            decision = self.client.post(
-                f"/api/resignations/{resignation_id}/decision",
-                headers=headers,
-                json={"decision": "approve"},
-            )
-            self.assertEqual(decision.status_code, 200, decision.get_json())
-
-        missing_hr_check = self.client.post(
+        missing_manager_check = self.client.post(
             f"/api/resignations/{resignation_id}/decision",
-            headers=self.hr_headers,
+            headers=self.manager_headers,
             json={"decision": "approve"},
         )
-        self.assertEqual(missing_hr_check.status_code, 400)
-        hr_approval = self.client.post(
+        self.assertEqual(missing_manager_check.status_code, 400)
+        manager_approval = self.client.post(
             f"/api/resignations/{resignation_id}/decision",
-            headers=self.hr_headers,
+            headers=self.manager_headers,
             json={"decision": "approve", "buyback_calculation_verified": True},
         )
-        self.assertEqual(hr_approval.status_code, 200, hr_approval.get_json())
-        self.assertIsNone(hr_approval.get_json()["approved_last_working_date"])
-        self.assertIsNone(hr_approval.get_json()["dates_approved_at"])
-        self.assertIsNotNone(hr_approval.get_json()["buyback_calculation_verified_at"])
-        self.assertIsNone(hr_approval.get_json()["remaining_notice_period_days"])
+        self.assertEqual(manager_approval.status_code, 200, manager_approval.get_json())
+        self.assertIsNone(manager_approval.get_json()["approved_last_working_date"])
+        self.assertIsNone(manager_approval.get_json()["dates_approved_at"])
+        self.assertIsNotNone(manager_approval.get_json()["buyback_calculation_verified_at"])
+        self.assertIsNone(manager_approval.get_json()["remaining_notice_period_days"])
 
         finance_values = {
             "pending_salary": "1000",
@@ -603,16 +626,15 @@ class ResignationWorkflowTests(unittest.TestCase):
         self.assertIn("annual CTC is not configured", blocked.get_json()["message"])
         self.assertEqual(ResignationRequest.query.count(), 0)
 
-    def test_notice_countdown_waits_for_hr_reapproval_of_revised_date(self):
+    def test_notice_countdown_waits_for_manager_reapproval_of_revised_date(self):
         submitted = self._submit()
         resignation_id = submitted.get_json()["id"]
-        for headers in (self.manager_headers, self.l2_headers, self.hr_headers):
-            approved = self.client.post(
-                f"/api/resignations/{resignation_id}/decision",
-                headers=headers,
-                json={"decision": "approve"},
-            )
-            self.assertEqual(approved.status_code, 200, approved.get_json())
+        approved = self.client.post(
+            f"/api/resignations/{resignation_id}/decision",
+            headers=self.manager_headers,
+            json={"decision": "approve"},
+        )
+        self.assertEqual(approved.status_code, 200, approved.get_json())
         self.assertEqual(approved.get_json()["remaining_notice_period_days"], 30)
 
         revised_date = (company_today() + timedelta(days=45)).isoformat()
@@ -628,21 +650,14 @@ class ResignationWorkflowTests(unittest.TestCase):
         self.assertIsNone(revision.get_json()["remaining_notice_period_days"])
         self.assertIsNone(revision.get_json()["approved_last_working_date"])
 
-        for headers in (self.manager_headers, self.l2_headers):
-            revision = self.client.post(
-                f"/api/resignations/{resignation_id}/decision",
-                headers=headers,
-                json={"decision": "approve"},
-            )
-            self.assertEqual(revision.status_code, 200, revision.get_json())
-        hr_approval = self.client.post(
+        manager_approval = self.client.post(
             f"/api/resignations/{resignation_id}/decision",
-            headers=self.hr_headers,
+            headers=self.manager_headers,
             json={"decision": "approve"},
         )
-        self.assertEqual(hr_approval.status_code, 200, hr_approval.get_json())
-        self.assertEqual(hr_approval.get_json()["approved_last_working_date"], revised_date)
-        self.assertEqual(hr_approval.get_json()["remaining_notice_period_days"], 45)
+        self.assertEqual(manager_approval.status_code, 200, manager_approval.get_json())
+        self.assertEqual(manager_approval.get_json()["approved_last_working_date"], revised_date)
+        self.assertEqual(manager_approval.get_json()["remaining_notice_period_days"], 45)
 
         finance_clearance = self.client.post(
             f"/api/resignations/{resignation_id}/decision",
@@ -661,20 +676,13 @@ class ResignationWorkflowTests(unittest.TestCase):
         self.assertEqual(finance_clearance.get_json()["current_stage"], "exit")
         self.assertEqual(finance_clearance.get_json()["proposed_last_working_date"], revised_date)
 
-    def test_rejected_date_revision_restores_hr_approved_date(self):
+    def test_rejected_date_revision_restores_previously_approved_date(self):
         response = self._submit()
         resignation_id = response.get_json()["id"]
         original_date = response.get_json()["proposed_last_working_date"]
-        for headers in (self.manager_headers, self.l2_headers):
-            response = self.client.post(
-                f"/api/resignations/{resignation_id}/decision",
-                headers=headers,
-                json={"decision": "approve"},
-            )
-            self.assertEqual(response.status_code, 200, response.get_json())
         response = self.client.post(
             f"/api/resignations/{resignation_id}/decision",
-            headers=self.hr_headers,
+            headers=self.manager_headers,
             json={"decision": "approve"},
         )
         self.assertEqual(response.status_code, 200, response.get_json())
@@ -687,19 +695,14 @@ class ResignationWorkflowTests(unittest.TestCase):
             json={"proposed_last_working_date": extended_date, "reason": "Additional transition time"},
         )
         self.assertEqual(response.status_code, 201, response.get_json())
-        for headers in (self.manager_headers, self.l2_headers):
-            response = self.client.post(
-                f"/api/resignations/{resignation_id}/decision",
-                headers=headers,
-                json={"decision": "approve"},
-            )
-            self.assertEqual(response.status_code, 200, response.get_json())
         response = self.client.post(
             f"/api/resignations/{resignation_id}/decision",
-            headers=self.hr_headers,
+            headers=self.manager_headers,
             json={"decision": "approve"},
         )
+        self.assertEqual(response.status_code, 200, response.get_json())
         self.assertEqual(response.get_json()["approved_last_working_date"], extended_date)
+        self.assertEqual(response.get_json()["current_stage"], "finance")
 
         response = self.client.post(
             f"/api/resignations/{resignation_id}/decision",
@@ -708,9 +711,176 @@ class ResignationWorkflowTests(unittest.TestCase):
         )
         self.assertEqual(response.status_code, 200, response.get_json())
         self.assertEqual(response.get_json()["status"], "finance_pending")
+        self.assertIsNone(response.get_json()["pending_revision"])
         self.assertEqual(response.get_json()["approved_last_working_date"], original_date)
         self.assertEqual(response.get_json()["proposed_last_working_date"], original_date)
         self.assertEqual(self.employee.last_working_day.isoformat(), original_date)
+
+    def test_notice_period_uses_six_month_tenure_threshold(self):
+        self.employee.date_of_joining = company_today() - timedelta(days=30)
+        db.session.commit()
+        under_six_months = self.client.get(
+            "/api/resignations/policy/quote",
+            headers=self.employee_headers,
+        ).get_json()
+        self.assertEqual(under_six_months["notice_period_days"], 60)
+        self.assertEqual(under_six_months["notice_period_months"], 2)
+        self.assertEqual(
+            under_six_months["expected_last_working_date"],
+            (company_today() + timedelta(days=60)).isoformat(),
+        )
+
+        self.employee.date_of_joining = company_today() - timedelta(days=240)
+        db.session.commit()
+        over_six_months = self.client.get(
+            "/api/resignations/policy/quote",
+            headers=self.employee_headers,
+        ).get_json()
+        self.assertEqual(over_six_months["notice_period_days"], 30)
+        self.assertEqual(over_six_months["notice_period_months"], 1)
+
+    def test_higher_official_routing_and_super_admin_own_resignation_safeguard(self):
+        self.manager.date_of_joining = company_today() - timedelta(days=30)
+        SalaryStructure.query.filter_by(user_id=self.manager.id).one().annual_ctc = None
+        db.session.commit()
+        saved_ctc = self.client.put(
+            f"/api/employees/{self.manager.id}/compensation",
+            headers=self.super_admin_headers,
+            json={"annual_ctc": 900000},
+        )
+        self.assertEqual(saved_ctc.status_code, 200, saved_ctc.get_json())
+        quote = self.client.get(
+            "/api/resignations/policy/quote",
+            headers=self.manager_headers,
+        )
+        self.assertTrue(quote.get_json()["buyback_available"])
+        self.assertEqual(quote.get_json()["notice_period_days"], 60)
+
+        self_edit = self.client.put(
+            f"/api/employees/{self.manager.id}/compensation",
+            headers=self.manager_headers,
+            json={"annual_ctc": 950000},
+        )
+        self.assertEqual(self_edit.status_code, 403)
+
+        submitted = self._submit(
+            headers=self.manager_headers,
+            extra={"proposed_last_working_date": (company_today() + timedelta(days=60)).isoformat()},
+        )
+        self.assertEqual(submitted.status_code, 201, submitted.get_json())
+        resignation_id = submitted.get_json()["id"]
+        self.assertEqual(submitted.get_json()["current_stage"], "super_admin")
+        self.assertEqual(submitted.get_json()["status"], "super_admin_pending")
+        self.assertNotIn(
+            resignation_id,
+            [item["id"] for item in self.client.get(
+                "/api/resignations/queue",
+                headers=self.manager_headers,
+            ).get_json()],
+        )
+        self.assertIn(
+            resignation_id,
+            [item["id"] for item in self.client.get(
+                "/api/resignations/queue",
+                headers=self.super_admin_headers,
+            ).get_json()],
+        )
+        self.assertEqual(
+            self.client.post(
+                f"/api/resignations/{resignation_id}/decision",
+                headers=self.manager_headers,
+                json={"decision": "approve"},
+            ).status_code,
+            403,
+        )
+        approved = self.client.post(
+            f"/api/resignations/{resignation_id}/decision",
+            headers=self.super_admin_headers,
+            json={
+                "decision": "approve",
+                "approved_last_working_date": (company_today() + timedelta(days=60)).isoformat(),
+            },
+        )
+        self.assertEqual(approved.status_code, 200, approved.get_json())
+        self.assertEqual(approved.get_json()["current_stage"], "finance")
+
+        own_request = self._submit(headers=self.super_admin_headers)
+        self.assertEqual(own_request.status_code, 201, own_request.get_json())
+        self.assertEqual(own_request.get_json()["current_stage"], "manager")
+        own_id = own_request.get_json()["id"]
+        self.assertEqual(
+            self.client.post(
+                f"/api/resignations/{own_id}/decision",
+                headers=self.super_admin_headers,
+                json={"decision": "approve"},
+            ).status_code,
+            403,
+        )
+        manager_approval = self.client.post(
+            f"/api/resignations/{own_id}/decision",
+            headers=self.manager_headers,
+            json={
+                "decision": "approve",
+                "approved_last_working_date": (company_today() + timedelta(days=30)).isoformat(),
+            },
+        )
+        self.assertEqual(manager_approval.status_code, 200, manager_approval.get_json())
+        self.assertEqual(manager_approval.get_json()["current_stage"], "finance")
+
+    def test_manager_and_finance_can_manage_exit_requests_across_companies(self):
+        policy = ResignationPolicy(
+            company_name="Ana Meta IoT",
+            notice_period_days=30,
+            buyback_daily_divisor=365,
+            buyback_multiplier="1.0000",
+            version=1,
+            updated_by=self.hr.id,
+        )
+        self.outsider.company_name = "Ana Meta IoT"
+        db.session.add(policy)
+        db.session.commit()
+
+        submitted = self._submit(headers=self.outsider_headers)
+        self.assertEqual(submitted.status_code, 201, submitted.get_json())
+        resignation_id = submitted.get_json()["id"]
+        manager_approval = self.client.post(
+            f"/api/resignations/{resignation_id}/decision",
+            headers=self.other_manager_headers,
+            json={
+                "decision": "approve",
+                "approved_last_working_date": (company_today() + timedelta(days=30)).isoformat(),
+            },
+        )
+        self.assertEqual(manager_approval.status_code, 200, manager_approval.get_json())
+        finance_clearance = self.client.post(
+            f"/api/resignations/{resignation_id}/decision",
+            headers=self.finance_headers,
+            json={
+                "decision": "approve",
+                "final_settlement_status": "cleared",
+                "pending_salary": "0",
+                "advances": "0",
+                "reimbursements": "0",
+                "other_dues": "0",
+                "final_settlement_amount": "0",
+            },
+        )
+        self.assertEqual(finance_clearance.status_code, 200, finance_clearance.get_json())
+        self.assertEqual(finance_clearance.get_json()["company_name"], "Ana Meta IoT")
+
+        for headers in (self.manager_headers, self.finance_headers):
+            with self.subTest(role=headers is self.manager_headers):
+                details = self.client.get(
+                    f"/api/resignations/{resignation_id}",
+                    headers=headers,
+                )
+                self.assertEqual(details.status_code, 200, details.get_json())
+                updated = self.client.patch(
+                    f"/api/resignations/{resignation_id}/checklist/assets_returned",
+                    headers=headers,
+                    json={"status": "completed"},
+                )
+                self.assertEqual(updated.status_code, 200, updated.get_json())
 
 
 if __name__ == "__main__":

@@ -13,8 +13,11 @@ from app import create_app
 from app.extensions import db
 from app.models import Department, SalaryStructure, User
 from app.roles import (
+    ADMIN,
     EMPLOYEE,
     FINANCE_ACCOUNTS,
+    HR,
+    HR_EXECUTIVE,
     HR_OPERATIONS,
     MANAGER,
     OPERATIONS,
@@ -42,6 +45,9 @@ class EmployeeCtcTests(unittest.TestCase):
         self.manager = self.add_user("MGR", "manager@test.com", MANAGER, department.id)
         self.finance = self.add_user("FIN", "finance@test.com", FINANCE_ACCOUNTS, department.id)
         self.operations = self.add_user("OPS", "operations@test.com", OPERATIONS, department.id)
+        self.hr_user = self.add_user("HRUSER", "hr-role@test.com", HR, department.id)
+        self.hr_executive = self.add_user("HREXEC", "hr-executive@test.com", HR_EXECUTIVE, department.id)
+        self.admin = self.add_user("ADMIN", "admin@test.com", ADMIN, department.id)
         self.employee = self.add_user(
             "EMP", "employee@test.com", EMPLOYEE, department.id, manager_id=self.manager.id
         )
@@ -56,6 +62,9 @@ class EmployeeCtcTests(unittest.TestCase):
                 ("manager", "manager@test.com"),
                 ("finance", "finance@test.com"),
                 ("operations", "operations@test.com"),
+                ("hr_user", "hr-role@test.com"),
+                ("hr_executive", "hr-executive@test.com"),
+                ("admin", "admin@test.com"),
                 ("employee", "employee@test.com"),
             )
         }
@@ -449,7 +458,10 @@ class EmployeeCtcTests(unittest.TestCase):
         )
 
     def test_ctc_management_roles_can_edit_and_clear_through_compensation_api(self):
-        expected_roles = ("hr", "super_admin", "manager", "finance", "operations")
+        expected_roles = (
+            "hr", "super_admin", "manager", "finance", "operations",
+            "hr_user", "hr_executive",
+        )
         for role in expected_roles:
             with self.subTest(role=role):
                 cleared = self.client.delete(
@@ -484,6 +496,76 @@ class EmployeeCtcTests(unittest.TestCase):
         self.assertIsNone(deleted.get_json()["annual_ctc"])
         structure = SalaryStructure.query.filter_by(user_id=self.employee.id).one()
         self.assertIsNone(structure.annual_ctc)
+
+    def test_only_super_admin_can_manage_higher_official_ctc(self):
+        denied_create = self.client.post(
+            "/api/employees",
+            headers=self.headers["hr"],
+            json=self.employee_payload(
+                employee_code="HIGH",
+                email="higher-official@test.com",
+                role=MANAGER,
+                annual_ctc=800000,
+            ),
+        )
+        self.assertEqual(denied_create.status_code, 403, denied_create.get_json())
+        created = self.client.post(
+            "/api/employees",
+            headers=self.headers["super_admin"],
+            json=self.employee_payload(
+                employee_code="HIGH",
+                email="higher-official@test.com",
+                role=MANAGER,
+            ),
+        )
+        self.assertEqual(created.status_code, 201, created.get_json())
+        target = User.query.filter_by(employee_code="HIGH").one()
+
+        for role in ("hr", "manager", "finance", "operations", "hr_user", "hr_executive", "admin"):
+            with self.subTest(role=role):
+                read = self.client.get(
+                    f"/api/employees/{target.id}/compensation",
+                    headers=self.headers[role],
+                )
+                update = self.client.put(
+                    f"/api/employees/{target.id}/compensation",
+                    headers=self.headers[role],
+                    json={"annual_ctc": 900000},
+                )
+                delete = self.client.delete(
+                    f"/api/employees/{target.id}/compensation",
+                    headers=self.headers[role],
+                )
+                self.assertEqual(read.status_code, 403)
+                self.assertEqual(update.status_code, 403)
+                self.assertEqual(delete.status_code, 403)
+
+        self.assertEqual(
+            self.client.put(
+                f"/api/employees/{target.id}/compensation",
+                headers=self.headers["super_admin"],
+                json={"annual_ctc": 900000},
+            ).status_code,
+            200,
+        )
+        self.assertEqual(
+            self.client.delete(
+                f"/api/employees/{target.id}/compensation",
+                headers=self.headers["super_admin"],
+            ).status_code,
+            200,
+        )
+        for method, json_data in (
+            ("get", None),
+            ("put", {"annual_ctc": 500000}),
+            ("delete", None),
+        ):
+            response = getattr(self.client, method)(
+                f"/api/employees/{self.manager.id}/compensation",
+                headers=self.headers["manager"],
+                **({"json": json_data} if json_data else {}),
+            )
+            self.assertEqual(response.status_code, 403)
 
     def test_manager_ctc_access_is_limited_to_direct_reports(self):
         other = self.create_employee(employee_code="OTHER", email="other@test.com").get_json()

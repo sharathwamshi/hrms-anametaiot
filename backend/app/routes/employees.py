@@ -15,6 +15,8 @@ from app.utils.audit import audit
 from app.roles import (
     ADMIN_ROLES,
     ALL_ROLES,
+    CTC_HIGHER_OFFICIAL_ROLES,
+    CTC_MANAGEMENT_ROLES,
     FINANCE_ACCOUNTS,
     HR_OPERATIONS,
     HR_RECRUITER,
@@ -29,13 +31,6 @@ bp = Blueprint("employees", __name__, url_prefix="/api/employees")
 
 MAX_REMOVAL_REASON = 255
 COMPENSATION_FIELDS = {"annual_ctc", "ctc", "compensation"}
-CTC_MANAGEMENT_ROLES = (
-    HR_OPERATIONS,
-    SUPER_ADMIN,
-    MANAGER,
-    FINANCE_ACCOUNTS,
-    OPERATIONS,
-)
 EMPLOYEE_WORK_SHIFTS = frozenset({"08:00-17:00", "09:30-18:30"})
 WORK_SHIFT_BUFFER_OPTIONS = frozenset({5, 10, 15})
 WORK_SHIFT_PATTERN = re.compile(
@@ -237,9 +232,13 @@ def get_employee(emp_id):
 @roles_required(*CTC_MANAGEMENT_ROLES)
 def get_employee_compensation(emp_id):
     user = User.query.get_or_404(emp_id)
-    if user.role == SUPER_ADMIN and get_jwt().get("role") != SUPER_ADMIN:
-        return jsonify({"message": "Only a Super Admin can access a Super Admin's compensation."}), 403
-    if get_jwt().get("role") == MANAGER and user.manager_id != int(get_jwt_identity()):
+    actor_role = get_jwt().get("role")
+    actor_id = int(get_jwt_identity())
+    if user.role in CTC_HIGHER_OFFICIAL_ROLES and actor_role != SUPER_ADMIN:
+        return jsonify({"message": "Only a Super Admin can access a higher official's compensation."}), 403
+    if actor_role in CTC_HIGHER_OFFICIAL_ROLES and actor_id == user.id:
+        return jsonify({"message": "Higher officials cannot manage their own compensation."}), 403
+    if actor_role == MANAGER and user.manager_id != actor_id:
         return jsonify({"message": "You can only access CTC for your own direct reports."}), 403
     structure = SalaryStructure.query.filter_by(user_id=user.id).first()
     annual_ctc = structure.annual_ctc if structure else None
@@ -274,11 +273,14 @@ def _update_employee_ctc(user, value):
     })
 
 
-def _authorize_ctc_change(user):
+def _authorize_ctc_change(user, target_role=None):
     actor_role = get_jwt().get("role")
     actor_id = int(get_jwt_identity())
-    if user.role == SUPER_ADMIN and actor_role != SUPER_ADMIN:
-        return jsonify({"message": "Only a Super Admin can change a Super Admin's compensation."}), 403
+    target_role = target_role or user.role
+    if target_role in CTC_HIGHER_OFFICIAL_ROLES and actor_role != SUPER_ADMIN:
+        return jsonify({"message": "Only a Super Admin can change a higher official's compensation."}), 403
+    if actor_role in CTC_HIGHER_OFFICIAL_ROLES and actor_id == user.id:
+        return jsonify({"message": "Higher officials cannot manage their own compensation."}), 403
     if actor_role == MANAGER and user.manager_id != actor_id:
         return jsonify({"message": "You can only change CTC for your own direct reports."}), 403
     return None
@@ -359,6 +361,8 @@ def create_employee():
         return jsonify({"message": "Invalid role."}), 400
     if payload["role"] == SUPER_ADMIN and claims.get("role") != SUPER_ADMIN:
         return jsonify({"message": "Only a Super Admin can create another Super Admin."}), 403
+    if annual_ctc is not None and payload["role"] in CTC_HIGHER_OFFICIAL_ROLES and claims.get("role") != SUPER_ADMIN:
+        return jsonify({"message": "Only a Super Admin can set a higher official's compensation."}), 403
     if payload["role"] == SUPER_ADMIN:
         from app.utils.org_settings import get_setting
         limit = int(get_setting("super_admin_max"))
@@ -439,6 +443,10 @@ def update_employee(emp_id):
         return jsonify({"message": "You do not have permission to change employee compensation."}), 403
     if "ctc" in payload or "compensation" in payload:
         return jsonify({"message": "Use the annual_ctc field to update employee compensation."}), 400
+    if has_compensation:
+        denied = _authorize_ctc_change(user, target_role=payload.get("role", user.role))
+        if denied:
+            return denied
     work_shift = payload.get("work_shift", user.work_shift)
     if "work_shift" in payload:
         work_shift, shift_error = _validate_work_shift(work_shift)

@@ -18,6 +18,27 @@ export const ROLES = {
   OPERATIONS: "operations",
 };
 export const ALL_ROLES = Object.values(ROLES);
+export const RESIGNATION_POLICY_ROLES = ALL_ROLES.filter(
+  (role) => ![ROLES.EMPLOYEE, ROLES.CONTRACT_EMPLOYEE].includes(role),
+);
+export const CTC_MANAGEMENT_ROLES = [
+  ROLES.HR_OPERATIONS,
+  ROLES.SUPER_ADMIN,
+  ROLES.MANAGER,
+  ROLES.FINANCE_ACCOUNTS,
+  ROLES.OPERATIONS,
+  ROLES.HR,
+  ROLES.HR_EXECUTIVE,
+];
+export const CTC_HIGHER_OFFICIAL_ROLES = [
+  ROLES.MANAGER,
+  ROLES.FINANCE_ACCOUNTS,
+  ROLES.HR_OPERATIONS,
+  ROLES.OPERATIONS,
+  ROLES.HR,
+  ROLES.HR_EXECUTIVE,
+  ROLES.SUPER_ADMIN,
+];
 export const PAYROLL_MANAGEMENT_ROLES = [ROLES.FINANCE_ACCOUNTS, ROLES.OPERATIONS, ROLES.SUPER_ADMIN];
 
 // Super Admin passes every role check in the app (mirrors the backend).
@@ -80,8 +101,8 @@ export const NAV_BY_ROLE = {
   [ROLES.TESTER_QA]: ["dashboard", "announcements", "profile"],
   [ROLES.SCRUM_MASTER]: ["dashboard", "announcements", "profile"],
   [ROLES.BUSINESS_ANALYST]: ["dashboard", "announcements", "profile"],
-  [ROLES.HR]: ["dashboard", "announcements", "profile"],
-  [ROLES.HR_EXECUTIVE]: ["dashboard", "announcements", "profile"],
+  [ROLES.HR]: ["dashboard", "employees", "announcements", "profile"],
+  [ROLES.HR_EXECUTIVE]: ["dashboard", "employees", "announcements", "profile"],
 };
 
 export const NAV_ITEMS = {
