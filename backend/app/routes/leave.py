@@ -7,7 +7,7 @@ from sqlalchemy.exc import SQLAlchemyError
 
 from app.extensions import db
 from app.models import LeaveRequest, LeaveType, LeaveBalance, LeaveEntitlementAudit, LeaveReviewHistory, User, Attendance, Holiday
-from app.models.leave import ensure_leave_balances
+from app.models.leave import ensure_leave_balances, LEAVE_CATEGORY_SICK, LEAVE_CATEGORY_CASUAL
 from app.roles import MANAGER, HR_OPERATIONS, SUPER_ADMIN, APPROVER_ROLES, CONTRACT_EMPLOYEE
 from app.utils.company_time import company_today
 
@@ -15,17 +15,15 @@ bp = Blueprint("leave", __name__, url_prefix="/api/leave")
 
 
 def _category_name(leave_type):
-    name = (leave_type.name if leave_type else "").strip().lower()
-    if name in ("paid leave", "paid", "pl"):
-        return "paid"
-    if name in ("casual leave", "casual", "cl"):
-        return "casual"
-    if name in ("sick leave", "sick", "sl"):
-        return "sick"
-    return "legacy"
+    """"sick" (balance-based, no salary cut) or "casual" (absence, salary cut).
+    Read from leave_types.category — never from the display name."""
+    if leave_type is None:
+        return LEAVE_CATEGORY_SICK
+    return leave_type.category or LEAVE_CATEGORY_SICK
 
 
-def _paid_leave_eligibility(user):
+def _sick_leave_eligibility(user):
+    """Sick Leave can be used once the employee has completed three months of service."""
     joining = user.date_of_joining
     if not joining:
         return None, True, None
@@ -37,16 +35,10 @@ def _paid_leave_eligibility(user):
     return eligibility, eligible, None
 
 
-def _sync_approved_leave_attendance(leave_request, final_classification=None):
+def _sync_approved_leave_attendance(leave_request):
     category = _category_name(leave_request.leave_type)
-    if category == "sick" and final_classification:
-        category = final_classification
-    if category not in ("paid", "casual"):
-        return
-    if category in ("paid", "legacy"):
-        attendance_status = "on_leave"
-    else:
-        attendance_status = "absent"
+    # Sick Leave days are paid leave days; Casual Leave days count as absence.
+    attendance_status = "on_leave" if category == LEAVE_CATEGORY_SICK else "absent"
     current = leave_request.start_date
     while current <= leave_request.end_date:
         if current.weekday() == 6:
@@ -73,12 +65,7 @@ def _sync_approved_leave_attendance(leave_request, final_classification=None):
         current += timedelta(days=1)
 
 
-def _remove_approved_leave_attendance(leave_request, final_classification=None):
-    category = _category_name(leave_request.leave_type)
-    if category == "sick" and final_classification:
-        category = final_classification
-    if category not in ("paid", "casual"):
-        return
+def _remove_approved_leave_attendance(leave_request):
     current = leave_request.start_date
     while current <= leave_request.end_date:
         record = Attendance.query.filter_by(
@@ -216,10 +203,10 @@ def _validated_leave_fields(
         return None, "Half-day leave must use the same start and end date."
 
     employee = db.session.get(User, user_id)
-    if category == "paid":
-        eligibility, eligible, _ = _paid_leave_eligibility(employee)
+    if category == LEAVE_CATEGORY_SICK:
+        eligibility, eligible, _ = _sick_leave_eligibility(employee)
         if not eligible:
-            message = "Paid Leave is unavailable during the first three months."
+            message = "Sick Leave is unavailable during the first three months."
             if eligibility:
                 message += f" Eligibility begins on {eligibility.isoformat()}."
             return None, message
@@ -242,7 +229,7 @@ def _validated_leave_fields(
     days_by_year = _leave_days_by_year(start, end)
     if not days_by_year:
         return None, "The selected date range contains no eligible working days."
-    if category in ("paid", "legacy"):
+    if category == LEAVE_CATEGORY_SICK:
         balance_error = _available_balance_error(
             user_id, leave_type.id, start, end, exclude_request_id
         )
@@ -347,13 +334,13 @@ def balances():
         result["pending_reserved"] = reserved
         result["available"] = max(0, row.balance - reserved)
         results.append(result)
-    paid_types = [row for row in results if row.get("leave_type") == "Paid Leave"]
-    eligibility, eligible, _ = _paid_leave_eligibility(employee)
-    for result in paid_types:
+    sick_types = [row for row in results if row.get("leave_category") == LEAVE_CATEGORY_SICK]
+    eligibility, eligible, _ = _sick_leave_eligibility(employee)
+    for result in sick_types:
         result["eligibility_status"] = "eligible" if eligible else "not_eligible"
         result["eligibility_date"] = eligibility.isoformat() if eligibility else None
-    if paid_types and paid_types[0]["remaining_leave"] <= 0 and eligible:
-        paid_types[0]["exhausted"] = True
+    if sick_types and sick_types[0]["remaining_leave"] <= 0 and eligible:
+        sick_types[0]["exhausted"] = True
     db.session.commit()
     return jsonify(results)
 
@@ -509,23 +496,20 @@ def cancel_leave(request_id):
 
     if leave_request.status == "approved":
         days_by_year = _leave_request_days_by_year(leave_request)
-        balance_type = leave_request.leave_type
-        if _category_name(leave_request.leave_type) == "sick" and leave_request.final_classification == "paid":
-            balance_type = LeaveType.query.filter_by(name="Paid Leave").first() or balance_type
-        elif _category_name(leave_request.leave_type) == "paid":
-            balance_type = LeaveType.query.filter_by(name="Paid Leave").first() or balance_type
-        for year in days_by_year:
-            ensure_leave_balances(user_id, year)
-        db.session.flush()
-        for year, days_in_year in days_by_year.items():
-            balance = LeaveBalance.query.filter_by(
-                user_id=user_id,
-                leave_type_id=balance_type.id,
-                year=year,
-            ).first()
-            if balance:
-                balance.used = max(0, balance.used - days_in_year)
-        _remove_approved_leave_attendance(leave_request, leave_request.final_classification)
+        # Only Sick Leave uses a balance, so only Sick Leave gives days back.
+        if _category_name(leave_request.leave_type) == LEAVE_CATEGORY_SICK:
+            for year in days_by_year:
+                ensure_leave_balances(user_id, year)
+            db.session.flush()
+            for year, days_in_year in days_by_year.items():
+                balance = LeaveBalance.query.filter_by(
+                    user_id=user_id,
+                    leave_type_id=leave_request.leave_type_id,
+                    year=year,
+                ).first()
+                if balance:
+                    balance.used = max(0, balance.used - days_in_year)
+        _remove_approved_leave_attendance(leave_request)
 
     leave_request.status = "cancelled"
     db.session.commit()
@@ -929,30 +913,14 @@ def decide(request_id):
         )
         leave_request.days = sum(days_by_year.values())
         category = _category_name(leave_request.leave_type)
-        final_classification = None
-        if category == "sick":
-            final_classification = payload.get("final_classification")
-            if final_classification not in ("paid", "casual"):
+        if category == LEAVE_CATEGORY_SICK:
+            eligibility, eligible, _ = _sick_leave_eligibility(leave_request.user)
+            if not eligible:
                 db.session.rollback()
-                return jsonify({"message": "Sick Leave must be approved as Paid Leave or Casual Leave."}), 400
-            eligibility, eligible, _ = _paid_leave_eligibility(leave_request.user)
-            if final_classification == "paid" and not eligible:
-                db.session.rollback()
-                return jsonify({"message": "Sick Leave cannot be converted to Paid Leave during the first three months."}), 409
-            leave_request.final_classification = final_classification
-        elif category == "paid":
-            final_classification = "paid"
-        elif category == "casual":
-            final_classification = "casual"
-
-        consumed_balance_category = "paid" if (
-            category in ("paid", "legacy")
-            or (category == "sick" and final_classification == "paid")
-        ) else None
+                return jsonify({"message": "Sick Leave is unavailable during the first three months."}), 409
         balance_type = leave_request.leave_type
-        if consumed_balance_category:
-            balance_type = LeaveType.query.filter_by(name="Paid Leave").first() or leave_request.leave_type
-        if consumed_balance_category:
+        # Only Sick Leave uses a balance; Casual Leave has no limit.
+        if category == LEAVE_CATEGORY_SICK:
             for year in days_by_year:
                 ensure_leave_balances(leave_request.user_id, year)
             db.session.flush()
@@ -982,7 +950,7 @@ def decide(request_id):
         comment=comment,
     ))
     if decision == "approved":
-        _sync_approved_leave_attendance(leave_request, final_classification)
+        _sync_approved_leave_attendance(leave_request)
 
     db.session.commit()
 
@@ -1010,13 +978,24 @@ def reapprove(request_id):
             "message": "This request starts or ends on a Sunday. Ask the employee to submit a corrected request."
         }), 409
 
-    days_by_year = _leave_days_by_year(leave_request.start_date, leave_request.end_date)
+    days_by_year = (
+        {leave_request.start_date.year: 0.5}
+        if leave_request.duration != "full_day"
+        else _leave_days_by_year(leave_request.start_date, leave_request.end_date)
+    )
     leave_request.days = sum(days_by_year.values())
-    for year in days_by_year:
-        ensure_leave_balances(leave_request.user_id, year)
-    db.session.flush()
+    # Only Sick Leave uses a balance; Casual Leave has no limit.
+    is_sick = _category_name(leave_request.leave_type) == LEAVE_CATEGORY_SICK
+    if is_sick:
+        eligibility, eligible, _ = _sick_leave_eligibility(leave_request.user)
+        if not eligible:
+            db.session.rollback()
+            return jsonify({"message": "Sick Leave is unavailable during the first three months."}), 409
+        for year in days_by_year:
+            ensure_leave_balances(leave_request.user_id, year)
+        db.session.flush()
     yearly_balances = []
-    for year, days_in_year in days_by_year.items():
+    for year, days_in_year in (days_by_year.items() if is_sick else ()):
         balance = LeaveBalance.query.filter_by(
             user_id=leave_request.user_id,
             leave_type_id=leave_request.leave_type_id,
@@ -1047,5 +1026,6 @@ def reapprove(request_id):
         action="reapproved",
         comment=comment,
     ))
+    _sync_approved_leave_attendance(leave_request)
     db.session.commit()
     return jsonify(leave_request.to_dict())

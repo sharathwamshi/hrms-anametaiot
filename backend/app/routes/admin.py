@@ -163,7 +163,6 @@ def approvals_inbox():
             "detail": row.reason, "submitted_at": _iso(row.created_at),
             "approve": {"method": "post", "url": f"/leave/{row.id}/decision", "body": {"decision": "approved"}},
             "reject": {"method": "post", "url": f"/leave/{row.id}/decision", "body": {"decision": "rejected"}, "comment_key": "comment"},
-            "needs_classification": "sick" in type_name.lower(),
             "open_path": "/leave",
         })
     for row in Attendance.query.filter_by(regularization_status="pending").all():

@@ -24,10 +24,11 @@ DEMO_PASSWORD = "Welcome@123"
 
 DEPARTMENTS = ["Engineering", "Human Resources", "Finance", "Operations", "Sales & Marketing"]
 
+# Two leave types: Sick Leave (balance-based, no salary deduction, available after
+# three months of service) and Casual Leave (no limit, counts as absence).
 LEAVE_TYPES = [
-    ("Paid Leave", 6),
-    ("Casual Leave", 0),
-    ("Sick Leave", 0),
+    ("Sick Leave", 6, "sick"),
+    ("Casual Leave", 0, "casual"),
 ]
 
 MOCK_TEST_TOPICS = [
@@ -74,9 +75,11 @@ def run():
                 db.session.flush()
             dept_map[name] = dept
 
-        for name, quota in LEAVE_TYPES:
-            if not LeaveType.query.filter_by(name=name).first():
-                db.session.add(LeaveType(name=name, annual_quota=quota))
+        for name, quota, category in LEAVE_TYPES:
+            # One type per category; never re-create one an HR user has renamed.
+            if not LeaveType.query.filter_by(name=name).first() and \
+                    not LeaveType.query.filter_by(category=category).first():
+                db.session.add(LeaveType(name=name, annual_quota=quota, category=category))
 
         for name in MOCK_TEST_TOPICS:
             if not TopicLibrary.query.filter_by(name=name).first():

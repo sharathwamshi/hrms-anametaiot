@@ -2,15 +2,43 @@ from datetime import date, datetime, timedelta
 from app.extensions import db
 
 
+# Every leave type belongs to one of two fixed categories. All rules (balance,
+# eligibility, attendance, payroll) read the category, never the display name,
+# so HR can rename a type without changing how it behaves.
+LEAVE_CATEGORY_SICK = "sick"      # balance-based, no salary deduction, 3-month eligibility
+LEAVE_CATEGORY_CASUAL = "casual"  # no balance limit, counts as absence (salary deduction)
+LEAVE_CATEGORIES = (LEAVE_CATEGORY_SICK, LEAVE_CATEGORY_CASUAL)
+
+
+def category_for_name(name):
+    """Category for a type created without one: "casual" if the name says so, else "sick"."""
+    return LEAVE_CATEGORY_CASUAL if "casual" in (name or "").lower() else LEAVE_CATEGORY_SICK
+
+
 class LeaveType(db.Model):
     __tablename__ = "leave_types"
 
     id = db.Column(db.Integer, primary_key=True)
-    name = db.Column(db.String(50), unique=True, nullable=False)  # Casual, Sick, Earned...
+    name = db.Column(db.String(50), unique=True, nullable=False)  # "Sick Leave", "Casual Leave"
     annual_quota = db.Column(db.Float, default=12)
+    category = db.Column(db.String(20), nullable=False, default=LEAVE_CATEGORY_SICK,
+                         server_default=LEAVE_CATEGORY_SICK)
+
+    def __init__(self, **kwargs):
+        if not kwargs.get("category"):
+            kwargs["category"] = category_for_name(kwargs.get("name"))
+        super().__init__(**kwargs)
+
+    @property
+    def is_sick(self):
+        return self.category == LEAVE_CATEGORY_SICK
+
+    @property
+    def is_casual(self):
+        return self.category == LEAVE_CATEGORY_CASUAL
 
     def to_dict(self):
-        return {"id": self.id, "name": self.name, "annual_quota": self.annual_quota}
+        return {"id": self.id, "name": self.name, "annual_quota": self.annual_quota, "category": self.category}
 
 
 class LeaveBalance(db.Model):
@@ -37,6 +65,7 @@ class LeaveBalance(db.Model):
         return {
             "leave_type_id": self.leave_type_id,
             "leave_type": self.leave_type.name,
+            "leave_category": self.leave_type.category,
             "allocated": self.allocated,
             "used": self.used,
             "balance": self.balance,
@@ -101,6 +130,9 @@ class LeaveRequest(db.Model):
     reviewed_by = db.Column(db.Integer, db.ForeignKey("users.id"), nullable=True)
     review_comment = db.Column(db.String(255))
     duration = db.Column(db.String(20), nullable=False, default="full_day")
+    # History only: how a request under the retired "Sick Leave (classify as Paid/Casual)"
+    # type was approved. Nothing new writes it; the migration moved those requests to
+    # the type they were approved as, so the category alone now gives the right result.
     final_classification = db.Column(db.String(20), nullable=True)
 
     created_at = db.Column(db.DateTime, default=datetime.utcnow)
@@ -125,6 +157,7 @@ class LeaveRequest(db.Model):
             "employee_name": self.user.full_name if self.user else None,
             "leave_type_id": self.leave_type_id,
             "leave_type": self.leave_type.name if self.leave_type else None,
+            "leave_category": self.leave_type.category if self.leave_type else None,
             "start_date": self.start_date.isoformat(),
             "end_date": self.end_date.isoformat(),
             "days": self.days,

@@ -138,7 +138,6 @@ function Approvals() {
   const [type, setType] = useState("all");
   const [busy, setBusy] = useState("");
   const [notice, setNotice] = useState(null);
-  const [classification, setClassification] = useState({});
   const [rejecting, setRejecting] = useState(null);
   const [comment, setComment] = useState("");
 
@@ -151,13 +150,6 @@ function Approvals() {
     const spec = item[action];
     if (!spec) return;
     const body = { ...spec.body, ...extra };
-    if (action === "approve" && item.needs_classification) {
-      if (!classification[item.key]) {
-        setNotice({ kind: "error", text: "Choose Paid or Casual before approving sick leave." });
-        return;
-      }
-      body.final_classification = classification[item.key];
-    }
     setBusy(`${item.key}:${action}`);
     try {
       await client[spec.method](spec.url, body);
@@ -202,11 +194,6 @@ function Approvals() {
                 <td>{item.detail || "—"}</td>
                 <td>{fmtDateTime(item.submitted_at)}</td>
                 <td><span className="ac-actions">
-                  {item.needs_classification && (
-                    <select value={classification[item.key] || ""} onChange={(e) => setClassification((c) => ({ ...c, [item.key]: e.target.value }))} aria-label="Approve sick leave as">
-                      <option value="">Approve as…</option><option value="paid">Paid Leave</option><option value="casual">Casual Leave</option>
-                    </select>
-                  )}
                   {item.approve && (
                     <button type="button" className="btn btn-sm btn-primary" disabled={!!busy} onClick={() => act(item, "approve")}>
                       {busy === `${item.key}:approve` ? "…" : "Approve"}

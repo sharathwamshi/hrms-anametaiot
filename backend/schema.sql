@@ -16,6 +16,7 @@ CREATE TABLE leave_types (
 	id INTEGER NOT NULL AUTO_INCREMENT, 
 	name VARCHAR(50) NOT NULL, 
 	annual_quota FLOAT, 
+	category VARCHAR(20) NOT NULL DEFAULT 'sick', 
 	PRIMARY KEY (id), 
 	UNIQUE (name)
 ) ENGINE=InnoDB;

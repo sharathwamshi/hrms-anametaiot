@@ -276,6 +276,23 @@ Existing votes are assigned to round 1; each subsequent republish archives the p
 
 For the leave-management redesign, apply `migration_leave_redesign.sql` once to each existing database before deploying the updated application. It adds leave duration, classification, and reminder-acknowledgement columns and maps legacy Earned/Annual Leave to Paid Leave without deleting leave requests or balances. Untouched legacy default allocations are normalized to 6 Paid, 0 Casual, and 0 Sick days; used days and manager-customized allocations are preserved. The application cannot load leave requests or balances against an older schema.
 
+**Leave types: Sick Leave and Casual Leave.** After the redesign, import
+`backend/migration_leave_sick_rename.sql` (back up first; safe to re-run). It changes the leave
+types to two:
+- **Sick Leave** is the former Paid Leave with the same id, balances, entitlements and rules:
+  6 days a year, balance-based, no salary deduction, usable after three months of service.
+- **Casual Leave** is unchanged: no limit, and it counts as absence (salary deduction).
+
+The old Sick Leave type ("approve as Paid or Casual") is removed:
+- Requests approved as Paid move to Sick Leave; requests approved as Casual (or unclassified)
+  move to Casual Leave, so every past month's pay stays the same.
+- Pending, rejected and cancelled requests move to Sick Leave.
+- Each moved request gets a "Was Sick Leave" note in its review history.
+
+Every rule reads the new `leave_types.category` column (`sick` / `casual`), never the type's
+name, so HR can rename a type without changing how it behaves. The backend will not start until
+this migration has been imported.
+
 
 For company-specific payroll and reusable salary structures, back up an existing database
 and apply these migrations in order, only if their schema changes are not already present:
@@ -585,13 +602,14 @@ in the UI:
   stored in `vendor_agreement_reminders`; reminder keys include the expiry date, so changing
   the agreement expiry produces a new reminder schedule. Failed sends can be retried.
 
-The reminder-history and company-association structures require manual migrations. Do not
+The reminder-history, company-association, and mobile notification inbox structures require manual migrations. Do not
 edit either schema snapshot or run these against an unintended database:
 
 ```bash
 cd backend
 mysql --host=localhost --port=3306 --user=root --password anametaiot_hrms < migration_vendor_agreement_reminders.sql
 mysql --host=localhost --port=3306 --user=root --password anametaiot_hrms < migration_vendor_companies.sql
+mysql --host=localhost --port=3306 --user=root --password anametaiot_hrms < migration_app_notifications.sql
 ```
 
 Use the configured database host, user and database name in production; MySQL prompts

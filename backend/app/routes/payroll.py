@@ -507,10 +507,11 @@ def _attendance_for_period(user_id, month, year):
     paid_leave_days = 0.0
     casual_leave_adjustment = 0.0
     for leave in approved:
-        name = (leave.leave_type.name if leave.leave_type else "").strip().lower()
-        final_category = leave.final_classification
-        is_paid = "paid" in name or final_category == "paid"
-        is_absent = (leave.leave_type and "casual" in (leave.leave_type.name or "").lower()) or final_category == "casual"
+        # Decided by the leave type's fixed category, never its name:
+        # Sick Leave = paid leave day, Casual Leave = absence (loss of pay).
+        category = leave.leave_type.category if leave.leave_type else None
+        is_paid = category == "sick"
+        is_absent = category == "casual"
         if not (is_paid or is_absent):
             continue
         current = max(first, leave.start_date)

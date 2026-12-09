@@ -1,5 +1,6 @@
 import { Link } from "react-router-dom";
 import Loader from "./Loader";
+import { isCasualLeave, isSickLeave } from "../utils/leaveCategory";
 
 const quantity = (request) => (
   request.duration && request.duration !== "full_day"
@@ -14,19 +15,11 @@ export default function LeaveBalanceSummary({
   error = "",
   showLink = true,
 }) {
-  const paid = balances.find((balance) => /paid/i.test(balance.leave_type));
-  const casualRequests = requests.filter((request) => /casual/i.test(request.leave_type) && request.status === "approved");
-  const casualTaken = casualRequests.reduce((total, request) => total + quantity(request), 0);
-  const sickRequests = requests.filter((request) => /sick/i.test(request.leave_type) && request.status !== "cancelled");
-  const sickApplied = sickRequests.reduce((total, request) => total + quantity(request), 0);
-  const sickPending = sickRequests.filter((request) => request.status === "pending").length;
-  const sickApproved = sickRequests.filter((request) => request.status === "approved").length;
-  const sickRejected = sickRequests.filter((request) => request.status === "rejected").length;
-  const sickPaid = sickRequests.filter((request) => request.final_classification === "paid")
+  const sick = balances.find((balance) => isSickLeave(balance));
+  const casualTaken = requests
+    .filter((request) => isCasualLeave(request) && request.status === "approved")
     .reduce((total, request) => total + quantity(request), 0);
-  const sickCasual = sickRequests.filter((request) => request.final_classification === "casual")
-    .reduce((total, request) => total + quantity(request), 0);
-  const salaryDeductibleDays = casualTaken + sickCasual;
+  const salaryDeductibleDays = casualTaken;
 
   return (
     <section className="card section-gap" aria-labelledby="leave-balance-heading">
@@ -43,26 +36,27 @@ export default function LeaveBalanceSummary({
       ) : (
         <div className="leave-balance-grid">
           <div className="leave-balance-card">
-            <h4>Paid Leave</h4>
-            {paid ? (
+            <h4>{sick?.leave_type || "Sick Leave"}</h4>
+            {sick ? (
               <div className="leave-balance-metrics">
                 <div>
                   <span>Allocated</span>
-                  <strong>{paid.allocated} days</strong>
+                  <strong>{sick.allocated} days</strong>
                 </div>
                 <div>
                   <span>Used</span>
-                  <strong>{paid.used} days</strong>
+                  <strong>{sick.used} days</strong>
                 </div>
                 <div>
                   <span>Remaining leave</span>
-                  <strong>{paid.remaining_leave} days</strong>
+                  <strong>{sick.remaining_leave} days</strong>
                 </div>
               </div>
-            ) : <p className="muted">No Paid Leave allocation is configured.</p>}
-            {paid?.eligibility_status === "not_eligible" && (
-              <p className="muted">Eligible from {paid.eligibility_date || "after completing three months of employment"}.</p>
+            ) : <p className="muted">No Sick Leave allocation is configured.</p>}
+            {sick?.eligibility_status === "not_eligible" && (
+              <p className="muted">Eligible from {sick.eligibility_date || "after completing three months of employment"}.</p>
             )}
+            <p className="muted">Approved Sick Leave is paid leave — no salary deduction.</p>
           </div>
           <div className="leave-balance-card">
             <h4>Casual Leave</h4>
@@ -72,17 +66,6 @@ export default function LeaveBalanceSummary({
               <div><span>Usage limit</span><strong>No fixed limit</strong></div>
             </div>
             <p className="muted">Approved Casual Leave is treated as absence and deducted from salary.</p>
-          </div>
-          <div className="leave-balance-card">
-            <h4>Sick Leave</h4>
-            <div className="leave-balance-metrics">
-              <div><span>Applied</span><strong>{sickApplied} days</strong></div>
-              <div><span>Pending</span><strong>{sickPending}</strong></div>
-              <div><span>Approved</span><strong>{sickApproved}</strong></div>
-            </div>
-            <p className="muted">
-              Rejected: {sickRejected} · Approved as Paid: {sickPaid} days · Approved as Casual: {sickCasual} days
-            </p>
           </div>
         </div>
       )}
