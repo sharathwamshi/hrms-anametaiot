@@ -1,6 +1,7 @@
 import { useState, useEffect } from "react";
 import client from "../api/client";
 import { fetchRecruiterOptions } from "../utils/recruiters";
+import { PAYROLL_COMPANIES, PAYROLL_COMPANY_LABELS } from "../config/companies";
 
 export default function AssignHireModal({ vendor, onClose, onAssigned }) {
   const activeAgreements = vendor.agreements.filter((a) => a.status === "active");
@@ -16,6 +17,10 @@ export default function AssignHireModal({ vendor, onClose, onAssigned }) {
   const [billingType, setBillingType] = useState("one_time");
   const [contractEmail, setContractEmail] = useState("");
   const [contractPassword, setContractPassword] = useState("");
+  // Who prepares this contract user's monthly days (Contract Payroll) and which company pays them.
+  const [contractManagerId, setContractManagerId] = useState("");
+  const [contractCompany, setContractCompany] = useState("");
+  const [managers, setManagers] = useState([]);
   const [hiredCandidates, setHiredCandidates] = useState([]);
   const [candidateId, setCandidateId] = useState("");
   const [recruiters, setRecruiters] = useState([]);
@@ -31,6 +36,7 @@ export default function AssignHireModal({ vendor, onClose, onAssigned }) {
       .then(({ data }) => setHiredCandidates(data))
       .catch(() => setHiredCandidates([]));
     fetchRecruiterOptions().then(setRecruiters);
+    client.get("/employees/managers").then(({ data }) => setManagers(data)).catch(() => setManagers([]));
   }, [vendor.id]);
 
   const pickCandidate = (id) => {
@@ -98,6 +104,8 @@ export default function AssignHireModal({ vendor, onClose, onAssigned }) {
       } else {
         body.contract_login_email = contractEmail.trim();
         body.contract_login_password = contractPassword;
+        if (contractManagerId) body.contract_manager_id = Number(contractManagerId);
+        if (contractCompany) body.contract_company_name = contractCompany;
       }
       await client.post("/vendors/hires", body);
       onAssigned();
@@ -241,6 +249,22 @@ export default function AssignHireModal({ vendor, onClose, onAssigned }) {
                   <div className="form-field">
                     <label>Contract Login Password</label>
                     <input type="password" value={contractPassword} onChange={(e) => setContractPassword(e.target.value)} placeholder="Set an initial password" />
+                  </div>
+                </div>
+                <div className="form-grid">
+                  <div className="form-field">
+                    <label htmlFor="contract-manager">Manager (prepares their monthly days)</label>
+                    <select id="contract-manager" value={contractManagerId} onChange={(e) => setContractManagerId(e.target.value)}>
+                      <option value="">No manager — Finance prepares it</option>
+                      {managers.map((m) => <option key={m.id} value={m.id}>{m.full_name}{m.designation ? ` — ${m.designation}` : ""}</option>)}
+                    </select>
+                  </div>
+                  <div className="form-field">
+                    <label htmlFor="contract-company">Payroll company</label>
+                    <select id="contract-company" value={contractCompany} onChange={(e) => setContractCompany(e.target.value)}>
+                      <option value="">Set later</option>
+                      {PAYROLL_COMPANIES.map((name) => <option key={name} value={name}>{PAYROLL_COMPANY_LABELS[name] || name}</option>)}
+                    </select>
                   </div>
                 </div>
               </>

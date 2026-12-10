@@ -73,6 +73,8 @@ def create_app(config_class=Config):
     from app.routes.exports import bp as exports_bp
     from app.routes.resignation import bp as resignation_bp
     from app.routes.admin import bp as admin_bp
+    from app.routes.contract_payroll import bp as contract_payroll_bp
+    from app.routes.contract_exit import bp as contract_exit_bp
 
     app.register_blueprint(auth_bp)
     app.register_blueprint(employees_bp)
@@ -95,6 +97,8 @@ def create_app(config_class=Config):
     app.register_blueprint(exports_bp)
     app.register_blueprint(resignation_bp)
     app.register_blueprint(admin_bp)
+    app.register_blueprint(contract_payroll_bp)
+    app.register_blueprint(contract_exit_bp)
 
     # Serve public uploaded files while blocking protected document paths.
     from flask import send_from_directory

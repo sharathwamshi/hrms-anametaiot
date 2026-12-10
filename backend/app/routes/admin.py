@@ -16,7 +16,7 @@ from app.extensions import db
 from app.models import (
     Attendance, AuditLog, Candidate, ImpersonationSession, InsurancePolicy, JobPosting,
     LeaveRequest, Offer, OrgSetting, Payslip, ResignationRequest, User, VendorAgreement,
-    VendorInvoice, EmployeePermission, PERMISSION_CATALOGUE,
+    VendorInvoice, EmployeePermission, PERMISSION_CATALOGUE, ContractExitRequest,
 )
 from app import roles as R
 from app.roles import ALL_ROLES, ROLE_LABELS, SUPER_ADMIN, CONTRACT_EMPLOYEE
@@ -88,6 +88,7 @@ def command_centre():
         "resignations": ResignationRequest.query.filter(
             ResignationRequest.status.notin_(TERMINAL_RESIGNATION_STATUSES)
         ).count(),
+        "contract_exits": ContractExitRequest.query.filter_by(status="pending").count(),
     }
     pending["total"] = sum(pending.values())
 
@@ -213,6 +214,17 @@ def approvals_inbox():
             "detail": f"Proposed last day {_iso(row.proposed_last_working_date)}", "submitted_at": _iso(row.created_at),
             "approve": None, "reject": None,  # multi-stage decision with dates: decided on the Resignation screen
             "open_path": "/resignation",
+        })
+    for row in ContractExitRequest.query.filter_by(status="pending").all():
+        items.append({
+            "key": f"contract-exit-{row.id}", "type": "contract_exit", "type_label": "Contract exit", "id": row.id,
+            "title": f"Last working day {_iso(row.last_working_date)}",
+            "person": row.user.full_name if row.user else None,
+            "detail": row.reason, "submitted_at": _iso(row.created_at),
+            "approve": {"method": "post", "url": f"/contract-exit/{row.id}/decision", "body": {"decision": "approved"}},
+            "reject": {"method": "post", "url": f"/contract-exit/{row.id}/decision", "body": {"decision": "rejected"},
+                       "comment_key": "comment", "comment_required": True},
+            "open_path": "/resignation?tab=contract",
         })
     items.sort(key=lambda item: item.get("submitted_at") or "")
     counts = {}
@@ -640,6 +652,11 @@ def system_health():
         ("no_joining_date", "Active people without a joining date", active.filter(User.date_of_joining.is_(None))),
         ("missing_payslip", f"Active staff with no payslip for {last_month.strftime('%b %Y')}",
          staff.filter(User.role != CONTRACT_EMPLOYEE, User.date_of_joining <= last_month, User.id.notin_(have_payslip))),
+        ("contract_missing_payslip", f"Contract users with no published payslip for {last_month.strftime('%b %Y')} (Contract Payroll)",
+         active.filter(User.role == CONTRACT_EMPLOYEE, User.date_of_joining <= last_month, User.id.notin_(
+             db.session.query(Payslip.user_id).filter(
+                 Payslip.month == last_month.month, Payslip.year == last_month.year,
+                 Payslip.status.in_(("published", "updated", "paid")))))),
         ("never_signed_in", "Active accounts that never signed in", active.filter(User.last_login_at.is_(None))),
         ("locked", "Locked accounts", User.query.filter(User.locked_until > datetime.utcnow())),
         ("super_admin_no_2fa", "Super Admins without two-factor sign-in",

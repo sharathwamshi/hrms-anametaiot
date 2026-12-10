@@ -101,7 +101,7 @@ function Overview({ goTo }) {
               {[
                 ["Leave requests", pending.leave], ["Attendance regularisations", pending.regularization],
                 ["Offers", pending.offers], ["Job posts", pending.job_posts],
-                ["Vendor invoices", pending.vendor_invoices], ["Resignations in progress", pending.resignations],
+                ["Vendor invoices", pending.vendor_invoices], ["Resignations in progress", pending.resignations], ["Contract exits", pending.contract_exits],
               ].map(([label, count]) => <tr key={label}><td>{label}</td><td>{fmtNum(count)}</td></tr>)}
             </tbody>
           </SmartTable>
@@ -164,7 +164,7 @@ function Approvals() {
 
   if (!data) return <><Notice notice={notice} onClose={() => setNotice(null)} /><Loader /></>;
   const items = type === "all" ? data.items : data.items.filter((item) => item.type === type);
-  const typeLabels = { leave: "Leave", regularization: "Regularisation", offer: "Offers", job_post: "Job posts", vendor_invoice: "Vendor invoices", resignation: "Resignations" };
+  const typeLabels = { leave: "Leave", regularization: "Regularisation", offer: "Offers", job_post: "Job posts", vendor_invoice: "Vendor invoices", resignation: "Resignations", contract_exit: "Contract exits" };
 
   return (
     <div className="ac-stack">

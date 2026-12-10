@@ -755,6 +755,8 @@ export default function PayslipManagement({
   const pendingSelectable = visiblePayslips.filter((person) => (
     company && employeeCategory && person.company_name === company
     && person.employee_category === employeeCategory && person.has_structure && !person.payslip_id
+    // Contract users have no attendance; they are paid from Contract Payroll, never from this batch.
+    && !person.is_contract
   ));
   const selectableRows = simple
     ? visiblePayslips.filter((person) => Boolean(person.payslip_id))
@@ -1418,6 +1420,7 @@ export default function PayslipManagement({
                       const canSelect = Boolean(payslip || (
                         company && employeeCategory && person.company_name === company
                         && person.employee_category === employeeCategory && person.has_structure
+                        && !person.is_contract
                       ));
                       return (
                         <tr key={person.id}>
@@ -1455,7 +1458,7 @@ export default function PayslipManagement({
                             <td>₹{amount(payslip?.total_deductions ?? (person.monthly_gross - person.monthly_net))}</td>
                             <td><strong>₹{amount(payslip?.net_pay ?? person.monthly_net)}</strong></td>
                           </>}
-                          <td>{payslip ? <Badge status={status} /> : <span className="chip orange">{person.has_structure ? "Pending" : "Salary setup needed"}</span>}</td>
+                          <td>{payslip ? <Badge status={status} /> : person.is_contract ? <span className="chip purple" title="Contract users are paid from Contract Payroll (Payroll → Contract Payroll).">Contract Payroll</span> : <span className="chip orange">{person.has_structure ? "Pending" : "Salary setup needed"}</span>}</td>
                           <td>
                             <div style={{ display: "flex", gap: 5, flexWrap: "wrap" }}>
                               {payslip ? (
@@ -1479,7 +1482,9 @@ export default function PayslipManagement({
                               ) : simple ? (
                                 <span className="muted">—</span>
                               ) : (
-                                <button className="btn btn-sm btn-primary" disabled={!person.has_structure} onClick={() => startNewForEmployee(person)}>Generate</button>
+                                person.is_contract
+                                  ? <span className="muted" style={{ fontSize: 12 }}>Use Contract Payroll</span>
+                                  : <button className="btn btn-sm btn-primary" disabled={!person.has_structure} onClick={() => startNewForEmployee(person)}>Generate</button>
                               )}
                             </div>
                           </td>

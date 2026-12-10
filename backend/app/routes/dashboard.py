@@ -100,7 +100,23 @@ def summary():
         data["headcount"] = User.query.filter_by(is_active=True).count()
         data["present_today"] = Attendance.query.filter_by(work_date=today, status="present").count()
 
-    else:  # EMPLOYEE, CONTRACT_EMPLOYEE
+    elif role == CONTRACT_EMPLOYEE:
+        # No attendance or leave for contract users: show pay, insurance and their exit request.
+        from app.models import ContractExitRequest, InsurancePolicy
+        latest = (Payslip.query.filter(Payslip.user_id == user_id, Payslip.status.in_(("published", "updated", "paid")))
+                  .order_by(Payslip.year.desc(), Payslip.month.desc()).first())
+        data["latest_payslip"] = {
+            "id": latest.id, "month": latest.month, "year": latest.year,
+            "net_pay": latest.net_pay, "status": latest.status,
+        } if latest else None
+        data["published_payslips"] = Payslip.query.filter(
+            Payslip.user_id == user_id, Payslip.status.in_(("published", "updated", "paid"))).count()
+        data["active_insurance_policies"] = InsurancePolicy.query.filter_by(employee_id=user_id, status="active").count()
+        exit_request = (ContractExitRequest.query.filter_by(user_id=user_id)
+                        .order_by(ContractExitRequest.created_at.desc()).first())
+        data["exit_request"] = exit_request.to_dict() if exit_request and exit_request.status in ("pending", "approved") else None
+
+    else:  # EMPLOYEE
         my_record = Attendance.query.filter_by(user_id=user_id, work_date=today).first()
         data["clocked_in"] = bool(my_record and my_record.clock_in and not my_record.clock_out)
         pending = LeaveRequest.query.filter_by(user_id=user_id, status="pending").count()

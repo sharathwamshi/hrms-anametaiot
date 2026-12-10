@@ -20,3 +20,11 @@ export function parseUtc(isoString) {
   }
   return new Date(isoString + "Z");
 }
+
+/** "12 Dec 2026" for a date ("YYYY-MM-DD") or an API timestamp; "—" when empty. */
+export function formatDate(value) {
+  if (!value) return "—";
+  const date = String(value).includes("T") ? parseUtc(value) : new Date(`${value}T00:00:00`);
+  if (Number.isNaN(date?.getTime())) return "—";
+  return date.toLocaleDateString("en-IN", { day: "numeric", month: "short", year: "numeric" });
+}

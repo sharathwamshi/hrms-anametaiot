@@ -132,6 +132,14 @@ ATTENDANCE_FULL_ACCESS_ROLES = [HR_OPERATIONS, SUPER_ADMIN]
 # Who defines office geofences (the places people are expected to punch from).
 OFFICE_ADMIN_ROLES = [SUPER_ADMIN]
 
+# Contract users have no attendance: their payslips are prepared on the Contract
+# Payroll screen from days entered by hand or imported from Excel, then published
+# manually. Managers work only on contract users whose manager is set to them.
+CONTRACT_PAYROLL_ROLES = [FINANCE_ACCOUNTS, OPERATIONS, MANAGER, SUPER_ADMIN]
+# Who decides a contract user's end-of-engagement request (a Manager only for
+# contract users assigned to them).
+CONTRACT_EXIT_APPROVER_ROLES = [MANAGER, HR_OPERATIONS, SUPER_ADMIN]
+
 
 # Super Admin is the platform superuser: every role gate lets it through (see
 # app.utils.security.roles_required). Keep this list of hard limits short.

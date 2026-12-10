@@ -8,9 +8,10 @@ import PayslipDetailModal from "../components/PayslipDetailModal";
 import PayrollCtcModal from "../components/PayrollCtcModal";
 import SalaryStructuresWorkspace from "../components/SalaryStructuresWorkspace";
 import { useAuth } from "../context/AuthContext";
-import { PAYROLL_MANAGEMENT_ROLES, ROLES, ROLE_LABELS } from "../config/roles";
+import { CONTRACT_PAYROLL_ROLES, PAYROLL_MANAGEMENT_ROLES, ROLES, ROLE_LABELS } from "../config/roles";
 import { PAYROLL_COMPANY_LABELS } from "../config/companies";
 import SmartTable from "../components/SmartTable";
+import ContractPayroll from "../components/ContractPayroll";
 
 const PAYROLL_ADMIN_ROLES = PAYROLL_MANAGEMENT_ROLES;
 const SALARY_STRUCTURE_ROLES = PAYROLL_MANAGEMENT_ROLES;
@@ -31,6 +32,7 @@ export default function Payroll() {
   const canManageSalaryStructures = SALARY_STRUCTURE_ROLES.includes(user.role);
   const canManageCtc = CTC_MANAGEMENT_ROLES.includes(user.role);
   const isManager = user.role === ROLES.MANAGER;
+  const canRunContractPayroll = CONTRACT_PAYROLL_ROLES.includes(user.role);
   const [tab, setTab] = useState(canManageSalaryStructures ? "structures" : "payslips");
   const [showCtcModal, setShowCtcModal] = useState(false);
   const [myPayslips, setMyPayslips] = useState([]);
@@ -123,13 +125,26 @@ export default function Payroll() {
             ? "Published payslips · CTC editing for your direct reports."
             : "Published payslips · View only"}
     >
-      {canManageCtc && (
+      {(canManageCtc || canRunContractPayroll) && (
         <div className="payslip-editor-actions" style={{ marginBottom: 12 }}>
-          <button type="button" className="btn btn-outline" onClick={() => setShowCtcModal(true)}>
-            Manage Employee CTC
-          </button>
+          {canManageCtc && (
+            <button type="button" className="btn btn-outline" onClick={() => setShowCtcModal(true)}>
+              Manage Employee CTC
+            </button>
+          )}
+          {canRunContractPayroll && (
+            <button
+              type="button"
+              className={`btn ${tab === "contract" ? "btn-primary" : "btn-outline"}`}
+              aria-pressed={tab === "contract"}
+              onClick={() => setTab(tab === "contract" ? (canManageSalaryStructures ? "structures" : "payslips") : "contract")}
+            >
+              {tab === "contract" ? "Close Contract Payroll" : "Contract Payroll"}
+            </button>
+          )}
         </div>
       )}
+      {canRunContractPayroll && tab === "contract" && <ContractPayroll isManager={isManager} />}
       {isManager && (
         <div className="payslip-editor-actions section-gap" role="tablist" aria-label="Payroll views">
           <button
@@ -187,6 +202,9 @@ export default function Payroll() {
                       {generationResult.skipped.map((person) => (
                         <li key={person.user_id}>
                           {person.full_name} ({person.employee_code || person.user_id}): {person.reason}
+                          {person.contract && (
+                            <> <a href="#contract-payroll" onClick={(e) => { e.preventDefault(); setTab("contract"); }}>Open Contract Payroll</a></>
+                          )}
                         </li>
                       ))}
                     </ul>
@@ -196,6 +214,7 @@ export default function Payroll() {
               <p className="muted" style={{ fontSize: 12, marginTop: 10 }}>
                 Generates draft payslips (with a downloadable PDF for each) for every employee with a salary
                 structure defined, using this month's attendance and approved leave to compute loss-of-pay.
+                Contract users are paid from Contract Payroll instead.
               </p>
             </div>
           )}

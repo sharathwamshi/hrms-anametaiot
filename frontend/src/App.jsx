@@ -26,6 +26,13 @@ import Insurance from "./pages/Insurance";
 import { ALL_ROLES, PAYROLL_MANAGEMENT_ROLES, ROLES } from "./config/roles";
 import Resignation from "./pages/Resignation";
 import AdminConsole from "./pages/AdminConsole";
+import ContractEngagement from "./pages/ContractEngagement";
+
+// Contract users get the short End of Engagement page; everyone else keeps the full Resignation workflow.
+function ResignationRoute() {
+  const { user } = useAuth();
+  return user?.role === ROLES.CONTRACT_EMPLOYEE ? <ContractEngagement /> : <Resignation />;
+}
 
 export default function App() {
   const { loading } = useAuth();
@@ -77,8 +84,8 @@ export default function App() {
       <Route
         path="/resignation"
         element={
-          <ProtectedRoute allow={ALL_ROLES.filter((role) => role !== ROLES.CONTRACT_EMPLOYEE)}>
-            <Resignation />
+          <ProtectedRoute allow={ALL_ROLES}>
+            <ResignationRoute />
           </ProtectedRoute>
         }
       />

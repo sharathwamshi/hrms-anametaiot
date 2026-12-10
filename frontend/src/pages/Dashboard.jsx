@@ -9,9 +9,11 @@ import Badge from "../components/Badge";
 import CandidateDetailModal from "../components/CandidateDetailModal";
 import AttendanceDashboard from "../components/AttendanceDashboard";
 import DashboardPendingRequests from "../components/DashboardPendingRequests";
+import ContractDashboard from "../components/ContractDashboard";
 import { useAuth } from "../context/AuthContext";
 import { ROLES } from "../config/roles";
 import { millisecondsUntilNextIstMidnight } from "../utils/officialAnnouncements.js";
+import { parseUtc } from "../utils/datetime";
 
 const STAT_META = {
   headcount: { label: "Total Headcount", icon: "\u25A5", color: "blue" },
@@ -83,7 +85,9 @@ export default function Dashboard() {
 
   return (
     <AppLayout title={`Welcome, ${user.full_name.split(" ")[0]}`} subtitle="Here's what's happening today.">
-      {attendanceDashboardRole ? (
+      {user.role === ROLES.CONTRACT_EMPLOYEE ? (
+        <ContractDashboard summary={summary} loading={loading} error={summaryError} />
+      ) : attendanceDashboardRole ? (
         <>
           <AttendanceDashboard
             user={user}

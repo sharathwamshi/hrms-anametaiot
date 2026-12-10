@@ -117,6 +117,7 @@ git pull origin main
 
 # 3. Database migrations BEFORE restarting (phpMyAdmin Import works too)
 mysql -u <db_user> -p anametaiot_hrms < backend/migration_super_admin_console.sql
+mysql -u <db_user> -p anametaiot_hrms < backend/migration_contract_payroll.sql   # v1.1.0
 
 # 4. Backend
 cd backend && source venv/bin/activate
@@ -163,6 +164,38 @@ Nginx: serve `frontend/dist` with `try_files $uri /index.html;`, and proxy **bot
 and `/static/` to `http://127.0.0.1:5000`. Uploaded resumes, documents and job-post images are
 served from `/static/uploads/...`. Set a long random `INTERNAL_TASK_SECRET` in `.env` for the
 cron jobs described further down.
+
+## Contract users (v1.1.0)
+
+Contract users (role **Contract Employee**) have **no attendance and no leave**. Everything else
+they need is in one short menu: Dashboard, Payslips, Announcements, Insurance, End of Engagement
+and My Profile.
+
+**Paying them — Payroll → Contract Payroll** (Finance & Accounts, Operations, Super Admin, and
+Managers for the contract users who report to them):
+
+1. Pick the month. Type each person's *working days* and *days worked*, or **Download Excel
+   template**, fill it in and **Import Excel** (every row is checked; nothing is saved until you
+   confirm). *Paid days* default to days worked and *LOP* to working − paid; fill them only to override.
+2. **Generate drafts** — a draft payslip and PDF per person, using their salary structure and the
+   entered days (LOP amount = monthly gross × LOP days ÷ days in the month).
+3. Check the PDFs, select the rows and **Publish selected**. The contract user is notified and
+   can download it. Nothing is ever published automatically.
+
+Contract users are left out of the regular **Generate Payslips** run and the company batch (they
+would otherwise get a zero-pay slip, as they have no attendance). Published payslips are locked on
+this screen; corrections go through Payslip Management, which keeps a revision.
+
+**Leaving — End of Engagement:** the contract user gives a last working day and a reason. Their
+Manager (or HR Operations if they have none) approves or rejects it from **Resignation → Contract
+Exits**, or from the Super Admin Approvals Inbox. Approval sets the status to *notice period*;
+HR removes the login after the last day as for any leaver.
+
+**Vendor placements:** when a contract placement creates the login, you can now also choose the
+Manager who prepares their days and the payroll company.
+
+Database: import `backend/migration_contract_payroll.sql` (two new tables; safe to re-run, no
+existing data is touched).
 
 ## Super Admin & Admin Console
 

@@ -7,7 +7,9 @@ from app.models.attendance import (
 from app.models.leave import LeaveType, LeaveBalance, LeaveRequest, LeaveReviewHistory, LeaveEntitlementAudit
 from app.models.payroll import (
     SalaryStructure, Payslip, CompanyPayslipTemplate, PayslipRevision, PayrollAuditLog,
+    ContractPayrollDays,
 )
+from app.models.contract_exit import ContractExitRequest
 from app.models.payroll_template import SalaryTemplate
 from app.models.recruitment import JobPosting, Candidate, Interview, InterviewPanelist
 from app.models.screening import ScreeningCall
@@ -64,4 +66,5 @@ __all__ = [
     "ResignationPolicy", "ResignationRequest", "ResignationDateRevision", "ResignationRouting",
     "ResignationEvent", "ResignationChecklistItem",
     "AuditLog", "OrgSetting", "ImpersonationSession",
+    "ContractPayrollDays", "ContractExitRequest",
 ]

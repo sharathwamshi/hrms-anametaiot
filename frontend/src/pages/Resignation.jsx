@@ -4,11 +4,14 @@ import Loader from "../components/Loader";
 import client from "../api/client";
 import { RESIGNATION_POLICY_ROLES, ROLES } from "../config/roles";
 import { useAuth } from "../context/AuthContext";
+import ContractExitQueue from "../components/ContractExitQueue";
 import SmartTable from "../components/SmartTable";
 
 const HR_ROLES = [ROLES.HR, ROLES.HR_EXECUTIVE, ROLES.HR_OPERATIONS, ROLES.SUPER_ADMIN];
 const FINANCE_ROLES = [ROLES.FINANCE_ACCOUNTS, ROLES.SUPER_ADMIN];
 const EXIT_ACCESS_ROLES = [ROLES.MANAGER, ROLES.FINANCE_ACCOUNTS, ROLES.SUPER_ADMIN];
+// Who decides contract users' end-of-engagement requests (mirrors CONTRACT_EXIT_APPROVER_ROLES in the backend).
+const CONTRACT_EXIT_REVIEW_ROLES = [ROLES.MANAGER, ROLES.HR_OPERATIONS, ROLES.SUPER_ADMIN];
 const TIMELINE = [
   ["employee", "Submitted"],
   ["manager", "Manager Approval"],
@@ -266,7 +269,11 @@ export default function Resignation() {
     ROLES.MANAGER, ROLES.FINANCE_ACCOUNTS, ROLES.HR_OPERATIONS, ROLES.OPERATIONS,
     ROLES.HR, ROLES.HR_EXECUTIVE,
   ].includes(userRole);
-  const [tab, setTab] = useState("mine");
+  const canReviewContractExits = CONTRACT_EXIT_REVIEW_ROLES.includes(userRole);
+  const [tab, setTab] = useState(() => {
+    const requested = new URLSearchParams(window.location.search).get("tab");
+    return requested === "contract" && CONTRACT_EXIT_REVIEW_ROLES.includes(userRole) ? "contract" : "mine";
+  });
   const [myRequests, setMyRequests] = useState([]);
   const [queue, setQueue] = useState([]);
   const [selected, setSelected] = useState(null);
@@ -557,6 +564,7 @@ export default function Resignation() {
     ...((isHr || isFinance) ? [["organization", "Organization History"]] : []),
     ["approvals", "Approvals"],
     ...(canManageExit ? [["exit", "Exit & Relieving"]] : []),
+    ...(canReviewContractExits ? [["contract", "Contract Exits"]] : []),
     ...(canManagePolicy ? [["policy", "Exit Policy"]] : []),
   ];
   const exitRequests = queue.filter((item) => item.current_stage === "exit");
@@ -732,6 +740,7 @@ export default function Resignation() {
                 )}
               </section>
             )}
+            {tab === "contract" && <ContractExitQueue />}
             {tab === "exit" && (
               <section className="card">
                 <div className="card-title-row"><h3>Exit & Relieving</h3><span className="chip orange">{exitRequests.length} active</span></div>

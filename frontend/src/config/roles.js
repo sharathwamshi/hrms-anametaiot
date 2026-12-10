@@ -40,6 +40,8 @@ export const CTC_HIGHER_OFFICIAL_ROLES = [
   ROLES.SUPER_ADMIN,
 ];
 export const PAYROLL_MANAGEMENT_ROLES = [ROLES.FINANCE_ACCOUNTS, ROLES.OPERATIONS, ROLES.SUPER_ADMIN];
+// Contract Payroll (days → draft payslips → manual publish). Managers see only their own contract users.
+export const CONTRACT_PAYROLL_ROLES = [ROLES.FINANCE_ACCOUNTS, ROLES.OPERATIONS, ROLES.MANAGER, ROLES.SUPER_ADMIN];
 
 // Super Admin passes every role check in the app (mirrors the backend).
 export const isSuperAdmin = (user) => user?.role === ROLES.SUPER_ADMIN;
@@ -93,7 +95,7 @@ export const NAV_BY_ROLE = {
     "home", "myAttendance", "leave", "announcements", "resignation", "payslips", "insurance", "profile",
   ],
   [ROLES.CONTRACT_EMPLOYEE]: [
-    "dashboard", "payslips", "announcements", "insurance", "profile",
+    "dashboard", "payslips", "announcements", "insurance", "engagement", "profile",
   ],
   [ROLES.ADMIN]: ["dashboard", "announcements", "profile"],
   [ROLES.TEAM_LEAD]: ["dashboard", "announcements", "profile"],
@@ -116,6 +118,7 @@ export const NAV_ITEMS = {
   reports: { path: "/attendance?tab=reports", label: "Reports", icon: "\u25A4" },
   leave: { path: "/leave", label: "Leave", icon: "\u2708" },
   resignation: { path: "/resignation", label: "Resignation", icon: "\u21AA" },
+  engagement: { path: "/resignation", label: "End of Engagement", icon: "\u21AA" },
   payslips: { path: "/payroll", label: "Payslips", icon: "\u20B9" },
   insurance: { path: "/insurance", label: "Insurance", icon: "\u2665" },
   recruitment: { path: "/recruitment", label: "Recruitment", icon: "\u2605" },

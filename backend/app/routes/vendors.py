@@ -27,7 +27,7 @@ from app.utils.vendor_invoice_pdf import generate_vendor_invoice_pdf
 from app.utils.permissions import role_or_permission_required
 from app.roles import (
     VENDOR_MANAGEMENT_ROLES, VENDOR_VIEW_ROLES, VENDOR_CREATE_ROLES, VENDOR_EDIT_ROLES,
-    VENDOR_APPROVER_ROLES, HR_OPERATIONS, CONTRACT_EMPLOYEE,
+    VENDOR_APPROVER_ROLES, HR_OPERATIONS, CONTRACT_EMPLOYEE, MANAGER,
 )
 from app.services.vendor_agreements import agreement_status, send_expiry_reminders
 
@@ -877,10 +877,27 @@ def bill_hire_recurring(hire_id):
     return jsonify(hire.to_dict())
 
 
-def _create_contract_login(full_name, email, password, start_date):
+def _create_contract_login(full_name, email, password, start_date, manager_id=None, company_name=None):
     """Creates the narrow internal login (role: Contract Employee) used to
     track a contract placement's documents and payroll. Returns (user, None)
-    on success or (None, (json_response, status)) on a validation problem."""
+    on success or (None, (json_response, status)) on a validation problem.
+    Optional manager_id (an active Manager who prepares their Contract Payroll)
+    and company_name (the payroll company) are set when given."""
+    from app.utils.companies import PAYROLL_COMPANIES
+    if manager_id not in (None, ""):
+        try:
+            manager = db.session.get(User, int(manager_id))
+        except (TypeError, ValueError):
+            manager = None
+        if manager is None or not manager.is_active or manager.role != MANAGER:
+            return None, (jsonify({"message": "Choose an active Manager for this contract user."}), 400)
+        manager_id = manager.id
+    else:
+        manager_id = None
+    if company_name in (None, ""):
+        company_name = None
+    elif company_name not in PAYROLL_COMPANIES:
+        return None, (jsonify({"message": "Choose one of the payroll companies."}), 400)
     email = (email or "").strip().lower()
     if not email or not password:
         return None, (jsonify({"message": "A contract placement needs a login email and password (contract_login_email / contract_login_password)."}), 400)
@@ -895,7 +912,8 @@ def _create_contract_login(full_name, email, password, start_date):
     if not employee_code:
         return None, (jsonify({"message": "Could not generate a unique contract login code — please try again."}), 500)
     user = User(employee_code=employee_code, full_name=full_name, email=email,
-                role=CONTRACT_EMPLOYEE, date_of_joining=start_date)
+                role=CONTRACT_EMPLOYEE, date_of_joining=start_date,
+                manager_id=manager_id, company_name=company_name)
     user.set_password(password)
     db.session.add(user)
     db.session.flush()
@@ -964,6 +982,8 @@ def assign_hire():
         contract_user, err = _create_contract_login(
             payload["candidate_name"], payload.get("contract_login_email"),
             payload.get("contract_login_password"), tenure_start,
+            manager_id=payload.get("contract_manager_id"),
+            company_name=payload.get("contract_company_name"),
         )
         if err:
             return err
@@ -1021,9 +1041,15 @@ def replace_hire(hire_id):
     # A replacement keeps the original's deal (direct/contract, one-time/monthly).
     # A contract replacement is a different person, so they need their own login.
     if original.placement_type == "contract" and not employee_id:
+        # The replacement keeps the original contract user's manager and payroll company.
+        previous_user = db.session.get(User, original.employee_id) if original.employee_id else None
         login_user, err = _create_contract_login(
             payload["candidate_name"], payload.get("contract_login_email"),
             payload.get("contract_login_password"), tenure_start,
+            manager_id=payload.get("contract_manager_id") or (
+                previous_user.manager_id if previous_user and previous_user.manager
+                and previous_user.manager.is_active and previous_user.manager.role == MANAGER else None),
+            company_name=payload.get("contract_company_name") or (previous_user.company_name if previous_user else None),
         )
         if err:
             return err

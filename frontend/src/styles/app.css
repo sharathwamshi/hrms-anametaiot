@@ -4987,3 +4987,41 @@ a.ac-tile:hover { box-shadow: 0 8px 24px rgba(16, 24, 40, .08); transform: trans
 .ac-dl dd { margin: 0; font-weight: 600; }
 .ac-center { text-align: center; }
 table.ac-matrix td.ac-center { color: var(--color-brand-green-600); font-weight: 700; }
+
+/* ---- v1.1.0: shared callout + chip styles (these class names were already used across
+   the app without a definition) ---- */
+.callout {
+  padding: 10px 14px;
+  border-radius: 8px;
+  border: 1px solid var(--color-border);
+  border-left-width: 4px;
+  background: var(--color-surface, #fff);
+  font-size: 13px;
+  line-height: 1.5;
+}
+.callout.note { border-color: var(--chip-blue-fg); background: var(--chip-blue-bg); }
+.callout.warn { border-color: var(--color-warning); background: var(--color-warning-100); }
+.callout ul { padding-left: 18px; }
+.chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 3px 10px;
+  border-radius: 999px;
+  font-size: 12px;
+  font-weight: 600;
+  background: var(--chip-blue-bg);
+  color: var(--chip-blue-fg);
+  white-space: nowrap;
+}
+.chip.blue { background: var(--chip-blue-bg); color: var(--chip-blue-fg); }
+.chip.green { background: var(--chip-green-bg); color: var(--chip-green-fg); }
+.chip.purple { background: var(--chip-purple-bg); color: var(--chip-purple-fg); }
+.chip.amber { background: var(--chip-amber-bg); color: var(--chip-amber-fg); }
+.chip.orange { background: var(--chip-orange-bg); color: var(--chip-orange-fg); }
+.chip.red { background: var(--color-danger-100); color: #b42318; }
+
+/* Contract Payroll editor table: keep day inputs compact and the cells readable. */
+.contract-payroll .data-table td small { display: block; }
+.contract-payroll .data-table input[type="number"]:disabled,
+.contract-payroll .data-table input[type="text"]:disabled { background: var(--color-bg, #f6f7f9); color: var(--color-text-muted, #667085); }

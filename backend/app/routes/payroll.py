@@ -59,6 +59,12 @@ EMPLOYEE_INFO_FIELDS = (
 def _visible_to_actor(payslip, actor_id, role):
     if role in PAYROLL_EDIT_ROLES:
         return True
+    if role == MANAGER:
+        # A Manager prepares their own contract users' payslips on Contract Payroll,
+        # so they also see those drafts (not just published ones).
+        employee = db.session.get(User, payslip.user_id)
+        if employee and employee.role == CONTRACT_EMPLOYEE and employee.manager_id == actor_id:
+            return True
     if (role not in PAYROLL_VIEW_ROLES and role != EMPLOYEE) or payslip.status not in PUBLISHED_STATUSES:
         return False
     if role in (EMPLOYEE, CONTRACT_EMPLOYEE):
@@ -725,6 +731,7 @@ def _apply_payslip_payload(payslip, payload, user):
 
 def _preview_payload_for_user(
     user, month, year, salary_template_override=None, allow_deductions_over_gross=False,
+    attendance=None,
 ):
     template = _company_template(user.company_name)
     structure = SalaryStructure.query.filter_by(user_id=user.id).first()
@@ -734,7 +741,9 @@ def _preview_payload_for_user(
         and structure.is_ctc_only
     ):
         raise ValueError(f"{user.full_name} needs a complete salary structure before payslips can be generated.")
-    attendance = _attendance_for_period(user.id, month, year)
+    if attendance is None:
+        # Contract Payroll passes the days entered by hand instead (no attendance).
+        attendance = _attendance_for_period(user.id, month, year)
     salary_template = salary_template_override or structure.salary_template
     if salary_template:
         if salary_template.company_name != user.company_name:
@@ -941,6 +950,12 @@ def _batch_users(payload):
         raise ValueError("One or more selected employees are missing or inactive.")
     users_by_id = {user.id: user for user in users}
     users = [users_by_id[user_id] for user_id in user_ids]
+    contract_users = [user.full_name for user in users if user.role == CONTRACT_EMPLOYEE]
+    if contract_users:
+        raise ValueError(
+            "Contract users are paid from Contract Payroll (they have no attendance): "
+            + ", ".join(contract_users)
+        )
     if any(
         user.company_name != company
         or (category and user.employee_category != category)
@@ -1243,6 +1258,17 @@ def generate_payslips():
     skipped = []
 
     for user in User.query.filter_by(is_active=True).all():
+        if user.role == CONTRACT_EMPLOYEE:
+            # No attendance, so attendance-based pay would be all loss-of-pay.
+            # Their payslips are prepared and published on Contract Payroll.
+            skipped.append({
+                "user_id": user.id,
+                "employee_code": user.employee_code,
+                "full_name": user.full_name,
+                "reason": "Contract user — paid from Contract Payroll.",
+                "contract": True,
+            })
+            continue
         structure = SalaryStructure.query.filter_by(user_id=user.id).first()
         if not structure or (structure.is_ctc_only and not structure.salary_template):
             skipped.append({
@@ -1665,6 +1691,8 @@ def payroll_people():
             "uan_number": user.uan or "",
             "company_name": user.company_name,
             "employee_category": getattr(user, "employee_category", None),
+            "role": user.role,
+            "is_contract": user.role == CONTRACT_EMPLOYEE,
             "annual_ctc": float(structure.annual_ctc) if structure and structure.annual_ctc is not None else None,
             "employee_info": _make_employee_snapshot(user, {}),
             "salary_structure": structure.to_dict() if structure else None,
@@ -2380,24 +2408,32 @@ def delete_payslip(payslip_id):
     return jsonify({"message": "Unpublished payslip deleted."})
 
 
-@bp.post("/payslips/<int:payslip_id>/publish")
-@roles_required(*PAYROLL_EDIT_ROLES)
-def publish_payslip(payslip_id):
-    payslip = Payslip.query.get_or_404(payslip_id)
+def _publish_payslip_record(payslip, actor_id):
+    """Publish one payslip (shared by the payslip screen and Contract Payroll).
+    Returns an error message, or None when published (caller commits)."""
     if payslip.status not in {"draft", "published", "updated"}:
-        return jsonify({"message": "This payslip cannot be published in its current state."}), 409
+        return "This payslip cannot be published in its current state."
     pdf_path = _stored_pdf_path(payslip.pdf_path)
     if not pdf_path or not os.path.isfile(pdf_path):
-        return jsonify({"message": "Generate or upload a PDF before publishing this payslip."}), 409
+        return "Generate or upload a PDF before publishing this payslip."
     old_status = payslip.status
     payslip.status = "updated" if payslip.status in {"published", "updated"} else "published"
-    actor_id = int(get_jwt_identity())
     payslip.published_by = actor_id
     payslip.published_at = datetime.utcnow()
     _record_payroll_audit(
         payslip.user_id, actor_id, "payslip_published",
         previous={"status": old_status}, new={"status": payslip.status}, payslip_id=payslip.id,
     )
+    return None
+
+
+@bp.post("/payslips/<int:payslip_id>/publish")
+@roles_required(*PAYROLL_EDIT_ROLES)
+def publish_payslip(payslip_id):
+    payslip = Payslip.query.get_or_404(payslip_id)
+    error = _publish_payslip_record(payslip, int(get_jwt_identity()))
+    if error:
+        return jsonify({"message": error}), 409
     db.session.commit()
     return jsonify(payslip.to_dict())
 

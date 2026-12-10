@@ -215,3 +215,44 @@ class PayrollAuditLog(db.Model):
     previous_values = db.Column(JSON, nullable=True)
     new_values = db.Column(JSON, nullable=True)
     created_at = db.Column(db.DateTime, nullable=False, default=datetime.utcnow)
+
+
+class ContractPayrollDays(db.Model):
+    """Days entered for a contract user's month (they have no attendance).
+    Typed in on the Contract Payroll screen or imported from Excel; the payslip
+    is generated from these numbers and published manually."""
+    __tablename__ = "contract_payroll_days"
+    __table_args__ = (
+        db.UniqueConstraint("user_id", "month", "year", name="uq_contract_payroll_days_user_period"),
+    )
+
+    id = db.Column(db.Integer, primary_key=True)
+    user_id = db.Column(db.Integer, db.ForeignKey("users.id"), nullable=False, index=True)
+    month = db.Column(db.Integer, nullable=False)
+    year = db.Column(db.Integer, nullable=False)
+    working_days = db.Column(db.Float, nullable=False, default=0)
+    days_worked = db.Column(db.Float, nullable=False, default=0)
+    paid_days = db.Column(db.Float, nullable=False, default=0)
+    lop_days = db.Column(db.Float, nullable=False, default=0)
+    note = db.Column(db.String(255), nullable=True)
+    source = db.Column(db.String(20), nullable=False, default="manual")  # manual | import
+    entered_by = db.Column(db.Integer, db.ForeignKey("users.id"), nullable=True)
+    entered_at = db.Column(db.DateTime, nullable=False, default=datetime.utcnow)
+    updated_at = db.Column(db.DateTime, nullable=False, default=datetime.utcnow, onupdate=datetime.utcnow)
+
+    def to_dict(self):
+        return {
+            "id": self.id,
+            "user_id": self.user_id,
+            "month": self.month,
+            "year": self.year,
+            "working_days": self.working_days,
+            "days_worked": self.days_worked,
+            "paid_days": self.paid_days,
+            "lop_days": self.lop_days,
+            "note": self.note,
+            "source": self.source,
+            "entered_by": self.entered_by,
+            "entered_at": self.entered_at.isoformat() if self.entered_at else None,
+            "updated_at": self.updated_at.isoformat() if self.updated_at else None,
+        }
