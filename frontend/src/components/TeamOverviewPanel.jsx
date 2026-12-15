@@ -30,6 +30,10 @@ export default function TeamOverviewPanel({ onOpenPerson, refreshKey = 0, timezo
   const [exporting, setExporting] = useState(false);
   const [exportError, setExportError] = useState("");
   const [exportNotice, setExportNotice] = useState("");
+  const [companyOptions, setCompanyOptions] = useState([]);
+  const [companyOptionsLoading, setCompanyOptionsLoading] = useState(false);
+  const [companyOptionsError, setCompanyOptionsError] = useState("");
+  const [selectedCompanies, setSelectedCompanies] = useState([]);
   const [sort, setSort] = useState({ key: "name", direction: "asc" });
   const [page, setPage] = useState(1);
   const [pageSize, setPageSize] = useState(10);
@@ -50,6 +54,25 @@ export default function TeamOverviewPanel({ onOpenPerson, refreshKey = 0, timezo
       .finally(() => { if (!off) setLoading(false); });
     return () => { off = true; };
   }, [date, refreshKey]);
+
+  useEffect(() => {
+    if (!exportDialog) return undefined;
+    let off = false;
+    setCompanyOptionsLoading(true);
+    setCompanyOptionsError("");
+    client.get("/attendance/export/team/companies")
+      .then(({ data: companies }) => {
+        if (!Array.isArray(companies)) throw new Error("Could not load available companies.");
+        if (!off) setCompanyOptions(companies);
+      })
+      .catch((err) => {
+        if (!off) {
+          setCompanyOptionsError(err?.response?.data?.message || err?.message || "Could not load available companies.");
+        }
+      })
+      .finally(() => { if (!off) setCompanyOptionsLoading(false); });
+    return () => { off = true; };
+  }, [exportDialog]);
 
   const searchTerm = q.trim().toLowerCase();
   const matchesSearch = useCallback((person) => !searchTerm
@@ -184,6 +207,8 @@ export default function TeamOverviewPanel({ onOpenPerson, refreshKey = 0, timezo
   const openExportDialog = (type) => {
     setExportError("");
     setExportNotice("");
+    setCompanyOptionsError("");
+    setSelectedCompanies([]);
     setExportDate(date);
     if (type === "range") {
       setRange((current) => ({ from: current.from || date, to: current.to || date }));
@@ -207,10 +232,12 @@ export default function TeamOverviewPanel({ onOpenPerson, refreshKey = 0, timezo
       const filename = selectedRange
         ? `Team_Attendance_${range.from}_to_${range.to}`
         : `Team_Attendance_${exportDate}`;
+      const params = selectedRange ? { ...range } : { date: exportDate };
+      if (selectedCompanies.length) params.companies = selectedCompanies.join(",");
       await downloadFile(
         selectedRange ? "/attendance/export/team" : "/attendance/export/team-day",
         `${filename}_${new Date().toISOString().slice(0, 10)}.xlsx`,
-        selectedRange ? range : { date: exportDate },
+        params,
       );
       setExportNotice("Attendance export downloaded.");
       setExportDialog("");
@@ -365,11 +392,32 @@ export default function TeamOverviewPanel({ onOpenPerson, refreshKey = 0, timezo
                 </div>
               </div>
             )}
+            <div className="form-field">
+              <label htmlFor="team-export-companies">Company name (optional)</label>
+              <select
+                id="team-export-companies"
+                multiple
+                size={Math.max(1, Math.min(4, companyOptions.length))}
+                value={selectedCompanies}
+                disabled={companyOptionsLoading || !!companyOptionsError || companyOptions.length === 0}
+                onChange={(event) => setSelectedCompanies(
+                  Array.from(event.target.selectedOptions, (option) => option.value),
+                )}
+              >
+                {companyOptions.map((company) => <option key={company} value={company}>{company}</option>)}
+              </select>
+              <span className="muted" style={{ fontSize: 12 }}>
+                {companyOptionsLoading
+                  ? "Loading companies…"
+                  : "Select one or more companies. Leave unselected to export all companies."}
+              </span>
+            </div>
+            {companyOptionsError && <div className="login-error" role="alert">{companyOptionsError}</div>}
             {exportDialog === "range" && rangeError && <div className="login-error" role="alert">{rangeError}</div>}
             {exportError && <div className="login-error" role="alert">{exportError}</div>}
             <div className="form-actions">
               <button type="button" className="btn btn-outline" disabled={exporting} onClick={() => setExportDialog("")}>Cancel</button>
-              <button type="button" className="btn btn-primary" disabled={exporting || (exportDialog === "range" && !!rangeError)} onClick={runExport}>
+              <button type="button" className="btn btn-primary" disabled={exporting || companyOptionsLoading || !!companyOptionsError || (exportDialog === "range" && !!rangeError)} onClick={runExport}>
                 {exporting ? "Preparing…" : "Export"}
               </button>
             </div>
