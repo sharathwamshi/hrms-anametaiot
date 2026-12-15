@@ -23,7 +23,7 @@ const EARNINGS_FIELDS = [
   { name: "HRA", field: "hra_pct", unit: "%" },
   { name: "Special Allowance", field: "special_allowance_pct", unit: "%" },
   { name: "Other Allowance", field: "other_allowance_pct", unit: "%" },
-  { name: "Transport", field: "transport_flat", unit: "₹" },
+  { name: "Transport Allowance", field: "transport_pct", unit: "%" },
 ];
 const DEDUCTION_FIELDS = [
   { name: "Employee PF", field: "employee_pf_rate_pct", unit: "%" },
@@ -59,6 +59,7 @@ const EMPTY_FORM = {
   special_allowance_pct: 20,
   other_allowance_pct: 10,
   transport_flat: 0,
+  transport_pct: "",
   employee_pf_rate_pct: 0,
   employer_pf_rate_pct: 0,
   professional_tax_flat: 0,
@@ -85,6 +86,7 @@ export default function SalaryStructuresWorkspace({
   const navigate = useNavigate();
   const now = new Date();
   const applyCandidatesRequestId = useRef(0);
+  const publishingEmployeeIdsRef = useRef(new Set());
   const [activeSection, setActiveSection] = useState(
     PAYROLL_SECTIONS.some((section) => section.id === initialSection)
       ? initialSection
@@ -102,6 +104,7 @@ export default function SalaryStructuresWorkspace({
   const [publishError, setPublishError] = useState("");
   const [publishNotice, setPublishNotice] = useState("");
   const [publishingTemplateId, setPublishingTemplateId] = useState(null);
+  const [publishingEmployeeIds, setPublishingEmployeeIds] = useState(new Set());
   const [deletingTemplateId, setDeletingTemplateId] = useState(null);
   const [deletingPayslipId, setDeletingPayslipId] = useState(null);
   const [unassigningEmployeeId, setUnassigningEmployeeId] = useState(null);
@@ -277,6 +280,7 @@ export default function SalaryStructuresWorkspace({
       ...EMPTY_FORM,
       ...template,
       company_name: template.company_name || "",
+      transport_pct: template.transport_pct ?? "",
       insurance_months: (template.insurance_months || []).map(Number),
       insurance_amounts: template.insurance_amounts || {},
       include_arrears: arrearsEmployeeIds.length > 0,
@@ -356,6 +360,7 @@ export default function SalaryStructuresWorkspace({
               ...employee,
               salary_structure_published_at: null,
               salary_structure_published_by: null,
+              salary_structure_publication_status: null,
             }
             : employee
         )));
@@ -365,6 +370,7 @@ export default function SalaryStructuresWorkspace({
           ...EMPTY_FORM,
           ...data,
           company_name: data.company_name || "",
+          transport_pct: data.transport_pct ?? "",
           insurance_months: (data.insurance_months || []).map(Number),
           insurance_amounts: data.insurance_amounts || {},
           include_arrears: arrearsEmployeeIds.length > 0,
@@ -385,6 +391,7 @@ export default function SalaryStructuresWorkspace({
   };
 
   const publishTemplate = async (template) => {
+    if (publishingEmployeeIdsRef.current.size > 0) return;
     const assigned = assignedEmployees.filter(
       (employee) => employee.salary_structure?.salary_template_id === template.id,
     );
@@ -414,6 +421,7 @@ export default function SalaryStructuresWorkspace({
             id: employee.id,
             salary_structure_published_at: result.value.data.published_at,
             salary_structure_published_by: result.value.data.published_by,
+            salary_structure_publication_status: result.value.data.publication_status,
           });
           if (result.value.data.notification_sent) notificationsSent += 1;
         } else {
@@ -432,6 +440,50 @@ export default function SalaryStructuresWorkspace({
       }
     } finally {
       setPublishingTemplateId(null);
+    }
+  };
+
+  const publishEmployee = async (employee) => {
+    if (
+      publishingEmployeeIdsRef.current.has(employee.id)
+      || publishingTemplateId !== null
+      || deletingTemplateId !== null
+    ) return;
+    const currentStatus = employee.salary_structure_publication_status
+      || (employee.salary_structure_published_at ? "Published" : "Pending");
+    const isRepublishing = currentStatus === "Published" || currentStatus === "Republished";
+    if (
+      isRepublishing
+      && !window.confirm(`Republish the latest salary structure for ${employee.full_name}?`)
+    ) return;
+
+    publishingEmployeeIdsRef.current.add(employee.id);
+    setPublishingEmployeeIds(new Set(publishingEmployeeIdsRef.current));
+    setPublishError("");
+    setPublishNotice("");
+    try {
+      const { data } = await client.post(`/payroll/people/${employee.id}/salary-structure/publish`);
+      setAssignedEmployees((current) => current.map((item) => (
+        item.id === employee.id
+          ? {
+            ...item,
+            salary_structure_published_at: data.published_at,
+            salary_structure_published_by: data.published_by,
+            salary_structure_publication_status: data.publication_status,
+          }
+          : item
+      )));
+      setPublishNotice(
+        `${employee.full_name}'s salary structure was ${data.republished ? "republished" : "published"}.`,
+      );
+    } catch (requestError) {
+      setPublishError(
+        requestError?.response?.data?.message
+        || `Could not publish the salary structure for ${employee.full_name}.`,
+      );
+    } finally {
+      publishingEmployeeIdsRef.current.delete(employee.id);
+      setPublishingEmployeeIds(new Set(publishingEmployeeIdsRef.current));
     }
   };
 
@@ -577,6 +629,9 @@ export default function SalaryStructuresWorkspace({
               salary_structure_published_by: previousTemplateId === templateId
                 ? employee.salary_structure_published_by
                 : null,
+              salary_structure_publication_status: previousTemplateId === templateId
+                ? employee.salary_structure_publication_status
+                : null,
             });
           });
         return [...byId.values()];
@@ -711,6 +766,7 @@ export default function SalaryStructuresWorkspace({
               : item.salary_structure,
             salary_structure_published_at: null,
             salary_structure_published_by: null,
+            salary_structure_publication_status: null,
           }
           : item
       )));
@@ -922,6 +978,11 @@ export default function SalaryStructuresWorkspace({
                               />
                               <span>{item.unit}</span>
                             </div>
+                            {item.field === "transport_pct" && (
+                              <small className="salary-structure-calculation">
+                                Calculated as a percentage of Basic Salary.
+                              </small>
+                            )}
                           </td>
                           <td className="salary-structure-value"><strong>—</strong></td>
                           <td className="salary-structure-value"><strong>—</strong></td>
@@ -1312,91 +1373,131 @@ export default function SalaryStructuresWorkspace({
                             {assigned.length === 0 ? (
                               <span className="muted">No employees assigned</span>
                             ) : (
-                              <ul
-                                className="salary-template-assigned-list salary-template-employee-payslips"
-                                aria-label={`Employees and payslips for ${template.name}`}
-                              >
-                                {assigned.map((employee) => {
-                                  const payslip = payslipsByEmployee.get(Number(employee.id));
-                                  const canShowPayslipActions = (
-                                    !loadingTemplatePayslips && !templatePayslipError && Boolean(payslip)
-                                  );
-                                  const canDeleteEmployeePayslip = (
-                                    canShowPayslipActions
-                                    && !managerMode
-                                    && canGeneratePayslips
-                                    && ["draft", "processed"].includes(payslip.status)
-                                  );
-                                  return (
-                                    <li key={employee.id} className="salary-template-employee-payslip-row">
-                                      <div className="salary-template-employee-payslip-person">
-                                        <strong>{employee.full_name}</strong>
-                                        {employee.employee_code && <small>{employee.employee_code}</small>}
-                                      </div>
-                                      <div className="salary-template-employee-payslip-details">
-                                        {loadingTemplatePayslips ? (
-                                          <span className="muted">Loading payslip...</span>
-                                        ) : templatePayslipError ? (
-                                          <span className="muted">Payslip unavailable</span>
-                                        ) : payslip ? (
-                                          <div className="salary-template-employee-payslip-summary">
-                                            <Badge status={payslip.status} />
-                                            <span>Net {amount(payslip.net_pay)}</span>
-                                          </div>
-                                        ) : (
-                                          <span className="chip orange">Not generated</span>
-                                        )}
-                                        {(canShowPayslipActions || (!managerMode && canGeneratePayslips)) && (
-                                          <div className="salary-template-employee-payslip-actions">
-                                            {canShowPayslipActions && (
-                                              <>
+                              <div className="salary-template-allocation-wrap">
+                                <table
+                                  className="salary-template-allocation-table"
+                                  aria-label={`Employees allocated to ${template.name}`}
+                                >
+                                  <thead>
+                                    <tr>
+                                      <th>Employee Name</th>
+                                      <th>Employee ID</th>
+                                      <th>Company</th>
+                                      <th>Status</th>
+                                      <th>Action</th>
+                                    </tr>
+                                  </thead>
+                                  <tbody>
+                                    {assigned.map((employee) => {
+                                      const payslip = payslipsByEmployee.get(Number(employee.id));
+                                      const canShowPayslipActions = (
+                                        !loadingTemplatePayslips && !templatePayslipError && Boolean(payslip)
+                                      );
+                                      const canDeleteEmployeePayslip = (
+                                        canShowPayslipActions
+                                        && !managerMode
+                                        && canGeneratePayslips
+                                        && ["draft", "processed"].includes(payslip.status)
+                                      );
+                                      const publicationStatus = employee.salary_structure_publication_status
+                                        || (employee.salary_structure_published_at ? "Published" : "Pending");
+                                      const isPublished = (
+                                        publicationStatus === "Published" || publicationStatus === "Republished"
+                                      );
+                                      const isPublishing = publishingEmployeeIds.has(employee.id);
+                                      return (
+                                        <tr key={employee.id}>
+                                          <td><strong>{employee.full_name}</strong></td>
+                                          <td>{employee.employee_code || "—"}</td>
+                                          <td>{PAYROLL_COMPANY_LABELS[employee.company_name] || employee.company_name || "—"}</td>
+                                          <td>
+                                            <span className={isPublished ? "badge badge-success" : "chip orange"}>
+                                              {publicationStatus}
+                                            </span>
+                                          </td>
+                                          <td>
+                                            <div className="salary-template-employee-payslip-details">
+                                              {!managerMode && canGeneratePayslips && (
                                                 <button
                                                   type="button"
-                                                  className="btn btn-sm btn-outline"
-                                                  onClick={() => setSelectedPayslip(payslip)}
+                                                  className={`btn btn-sm ${isPublished ? "btn-outline" : "btn-primary"}`}
+                                                  onClick={() => publishEmployee(employee)}
+                                                  disabled={
+                                                    isPublishing
+                                                    || publishingTemplateId !== null
+                                                    || deletingTemplateId !== null
+                                                    || unassigningEmployeeId === employee.id
+                                                  }
                                                 >
-                                                  View payslip
+                                                  {isPublishing ? "Publishing..." : isPublished ? "Republish" : "Publish"}
                                                 </button>
-                                                {canEditPayslips
-                                                  && ["draft", "processed", "published", "updated"].includes(payslip.status)
-                                                  && !payslip.pdf_is_uploaded && (
-                                                  <button
-                                                    type="button"
-                                                    className="btn btn-sm btn-outline"
-                                                    onClick={() => editPayslip(payslip)}
-                                                  >
-                                                    {managerMode ? "Edit Absent Days" : "Edit payslip"}
-                                                  </button>
-                                                )}
-                                              </>
-                                            )}
-                                            {canDeleteEmployeePayslip && (
-                                              <button
-                                                type="button"
-                                                className="btn btn-sm btn-outline"
-                                                onClick={() => deleteEmployeePayslip(employee, payslip)}
-                                                disabled={deletingPayslipId === payslip.id}
-                                              >
-                                                {deletingPayslipId === payslip.id ? "Deleting..." : "Delete payslip"}
-                                              </button>
-                                            )}
-                                            {!managerMode && canGeneratePayslips && (
-                                              <button
-                                                type="button"
-                                                className="btn btn-sm btn-outline"
-                                                onClick={() => unassignEmployeeFromTemplate(template, employee)}
-                                                disabled={unassigningEmployeeId === employee.id}
-                                              >
-                                                {unassigningEmployeeId === employee.id ? "Unassigning..." : "Unassign"}
-                                              </button>
-                                            )}
-                                          </div>
-                                        )}
-                                      </div>
-                                    </li>
-                                  );
-                                })}
-                              </ul>
+                                              )}
+                                              {loadingTemplatePayslips ? (
+                                                <span className="muted">Loading payslip...</span>
+                                              ) : templatePayslipError ? (
+                                                <span className="muted">Payslip unavailable</span>
+                                              ) : payslip ? (
+                                                <div className="salary-template-employee-payslip-summary">
+                                                  <Badge status={payslip.status} />
+                                                  <span>Net {amount(payslip.net_pay)}</span>
+                                                </div>
+                                              ) : (
+                                                <span className="chip orange">Not generated</span>
+                                              )}
+                                              {(canShowPayslipActions || (!managerMode && canGeneratePayslips)) && (
+                                                <div className="salary-template-employee-payslip-actions">
+                                                  {canShowPayslipActions && (
+                                                    <>
+                                                      <button
+                                                        type="button"
+                                                        className="btn btn-sm btn-outline"
+                                                        onClick={() => setSelectedPayslip(payslip)}
+                                                      >
+                                                        View payslip
+                                                      </button>
+                                                      {canEditPayslips
+                                                        && ["draft", "processed", "published", "updated"].includes(payslip.status)
+                                                        && !payslip.pdf_is_uploaded && (
+                                                        <button
+                                                          type="button"
+                                                          className="btn btn-sm btn-outline"
+                                                          onClick={() => editPayslip(payslip)}
+                                                        >
+                                                          {managerMode ? "Edit Absent Days" : "Edit payslip"}
+                                                        </button>
+                                                      )}
+                                                    </>
+                                                  )}
+                                                  {canDeleteEmployeePayslip && (
+                                                    <button
+                                                      type="button"
+                                                      className="btn btn-sm btn-outline"
+                                                      onClick={() => deleteEmployeePayslip(employee, payslip)}
+                                                      disabled={deletingPayslipId === payslip.id}
+                                                    >
+                                                      {deletingPayslipId === payslip.id ? "Deleting..." : "Delete payslip"}
+                                                    </button>
+                                                  )}
+                                                  {!managerMode && canGeneratePayslips && (
+                                                    <button
+                                                      type="button"
+                                                      className="btn btn-sm btn-outline"
+                                                      onClick={() => unassignEmployeeFromTemplate(template, employee)}
+                                                      disabled={unassigningEmployeeId === employee.id}
+                                                    >
+                                                      {unassigningEmployeeId === employee.id ? "Unassigning..." : "Unassign"}
+                                                    </button>
+                                                  )}
+                                                </div>
+                                              )}
+                                            </div>
+                                          </td>
+                                        </tr>
+                                      );
+                                    })}
+                                  </tbody>
+                                </table>
+                              </div>
                             )}
                           </td>
                           {!managerMode && <td>
@@ -1420,13 +1521,18 @@ export default function SalaryStructuresWorkspace({
                                 </button>
                               )}
                               {allPublished ? (
-                                <span className="badge badge-success">Structure Published</span>
+                                <span className="badge badge-success">All Structures Published</span>
                               ) : (
                                 <button
                                   type="button"
                                   className="btn btn-sm btn-primary"
                                   onClick={() => publishTemplate(template)}
-                                  disabled={assigned.length === 0 || publishingTemplateId !== null || deletingTemplateId !== null}
+                                  disabled={
+                                    assigned.length === 0
+                                    || publishingTemplateId !== null
+                                    || publishingEmployeeIds.size > 0
+                                    || deletingTemplateId !== null
+                                  }
                                   title={assigned.length === 0 ? "Apply this template to employees first" : ""}
                                 >
                                   {publishingTemplateId === template.id ? "Publishing..." : "Publish Structure"}

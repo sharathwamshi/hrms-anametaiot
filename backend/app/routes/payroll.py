@@ -40,6 +40,7 @@ SALARY_STRUCTURE_ACTIVITY_ACTIONS = {
     "employee_salary_override_updated",
     "salary_structure_assigned",
     "salary_structure_published",
+    "salary_structure_republished",
     "salary_structure_unassigned",
     "salary_structure_updated",
     "salary_template_applied",
@@ -48,6 +49,7 @@ SALARY_STRUCTURE_ACTIVITY_ACTIONS = {
 PUBLISHED_STATUSES = {"published", "updated", "paid"}
 VKALPA_PDF_RENDER_VERSION = "header-v2"
 EMPLOYER_PF_PDF_DISPLAY_VERSION = "amount-and-percentage-v2"
+TRANSPORT_ALLOWANCE_PDF_DISPLAY_VERSION = "percentage-v1"
 REFERENCE_PDF_RENDER_VERSION = "reference-pdf-v4"
 EMPLOYEE_INFO_FIELDS = (
     "designation", "department", "date_of_joining", "pan", "pf_number",
@@ -83,6 +85,68 @@ def _decimal_amount(value, label):
     if not amount.is_finite() or amount < 0:
         raise ValueError(f"{label} must be a valid non-negative amount.")
     return amount.quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
+
+
+def _money_amount(value):
+    return Decimal(str(value or 0)).quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
+
+
+def _effective_salary_template(structure, template_override=None):
+    template = template_override or (structure.salary_template if structure else None)
+    if structure is None or template is None:
+        return template
+    snapshot = (structure.employee_overrides or {}).get("published_template_snapshot")
+    template_id = structure.salary_template_id
+    if (
+        not isinstance(snapshot, dict)
+        or snapshot.get("id") != template_id
+        or getattr(template, "id", None) != template_id
+    ):
+        return template
+    return SimpleNamespace(**snapshot)
+
+
+def _salary_template_basic_amount(structure):
+    salary_template = _effective_salary_template(structure)
+    overrides = structure.employee_overrides or {}
+    percentages = overrides.get("component_percentages") or {}
+    basic_pct = _decimal_amount(
+        percentages.get("basic_pct", salary_template.basic_pct),
+        "Basic Salary Percentage",
+    )
+    monthly_ctc = Decimal(str(structure.annual_ctc or 0)) / Decimal(12)
+    return _money_amount(monthly_ctc * basic_pct / 100)
+
+
+def _transport_allowance_amount(basic_salary, percentage, flat_amount):
+    if percentage is None:
+        return _decimal_amount(flat_amount or 0, "Transport Allowance")
+    rate = _decimal_amount(percentage, "Transport Allowance Percentage")
+    if rate > 100:
+        raise ValueError("Transport Allowance Percentage must not exceed 100%.")
+    return _money_amount(Decimal(str(basic_salary or 0)) * rate / 100)
+
+
+def _salary_template_monthly_gross(structure):
+    salary_template = _effective_salary_template(structure)
+    overrides = structure.employee_overrides or {}
+    percentages = overrides.get("component_percentages") or {}
+    monthly_ctc = Decimal(str(structure.annual_ctc or 0)) / Decimal(12)
+    component_amounts = [
+        _money_amount(
+            monthly_ctc * _decimal_amount(
+                percentages.get(field, getattr(salary_template, field)),
+                field.replace("_", " ").title(),
+            ) / 100
+        )
+        for field in ("basic_pct", "hra_pct", "special_allowance_pct", "other_allowance_pct")
+    ]
+    transport = _transport_allowance_amount(
+        component_amounts[0],
+        overrides.get("transport_pct", getattr(salary_template, "transport_pct", None)),
+        overrides.get("transport_flat", salary_template.transport_flat),
+    )
+    return sum(component_amounts, Decimal("0")) + transport
 
 
 def _component_rows(value, label):
@@ -227,7 +291,7 @@ def _salary_structure_activity_by_employee(employee_ids):
 def _published_salary_structure_state(activity, template_id):
     if (
         activity is None
-        or activity.action != "salary_structure_published"
+        or activity.action not in {"salary_structure_published", "salary_structure_republished"}
         or not isinstance(activity.new_values, dict)
         or activity.new_values.get("salary_template_id") != template_id
     ):
@@ -235,13 +299,20 @@ def _published_salary_structure_state(activity, template_id):
     return {
         "published_at": activity.created_at.isoformat() if activity.created_at else None,
         "published_by": activity.actor_id,
+        "publication_status": (
+            "Republished"
+            if activity.action == "salary_structure_republished"
+            else "Published"
+        ),
     }
 
 
 def _salary_component_rows(structure, template, category):
     names = list(template[f"{category}_components"])
+    salary_template = _effective_salary_template(structure)
     required = (
         ("Basic Salary", "HRA", "Special Allowance", "Other Allowance")
+        + (("Transport Allowance",) if salary_template else ())
         if category == "earnings"
         else ("Employee PF", "Insurance", "Professional Tax", "TDS", "Employee ESI")
     )
@@ -262,6 +333,15 @@ def _salary_component_rows(structure, template, category):
             "other earnings": structure.other_allowance,
             "other allowance": structure.other_allowance,
         }
+        if salary_template:
+            overrides = structure.employee_overrides or {}
+            transport_amount = _transport_allowance_amount(
+                _salary_template_basic_amount(structure),
+                overrides.get("transport_pct", getattr(salary_template, "transport_pct", None)),
+                overrides.get("transport_flat", salary_template.transport_flat),
+            )
+            fixed["transport"] = transport_amount
+            fixed["transport allowance"] = transport_amount
         custom = structure.custom_earnings or []
     else:
         fixed = {
@@ -298,6 +378,7 @@ def _canonical_component(name):
         "hra": "hra",
         "house rent allowance": "hra",
         "other earnings": "other allowance",
+        "transport": "transport allowance",
         "pf": "employee pf",
         "provident fund": "employee pf",
         "provident fund (pf)": "employee pf",
@@ -310,9 +391,7 @@ def _canonical_component(name):
 
 
 def _salary_component_percentages(structure, salary_template_override=None):
-    salary_template = salary_template_override or (
-        structure.salary_template if structure else None
-    )
+    salary_template = _effective_salary_template(structure, salary_template_override)
     if not salary_template:
         return {}
 
@@ -335,6 +414,10 @@ def _salary_component_percentages(structure, salary_template_override=None):
             "percentage": percentages.get("other_allowance_pct", salary_template.other_allowance_pct),
             "basis": "monthly CTC",
         },
+        "transport allowance": {
+            "percentage": overrides.get("transport_pct", getattr(salary_template, "transport_pct", None)),
+            "basis": "Basic Salary",
+        },
         "employee pf": {
             "percentage": overrides.get("employee_pf_rate_pct", salary_template.employee_pf_rate_pct),
             "basis": "Basic Salary",
@@ -350,6 +433,8 @@ def _employee_info_with_component_percentages(employee_info, structure):
     result = dict(employee_info or {})
     percentages = dict(result.get("salary_component_percentages") or {})
     for name, rate in _salary_component_percentages(structure).items():
+        if name == "transport allowance" and name not in percentages:
+            continue
         percentages.setdefault(name, rate)
     if percentages:
         result["salary_component_percentages"] = percentages
@@ -439,6 +524,18 @@ def _salary_structure_rows(structure, user_id, month, year):
         "tds": "TDS",
         "employee esi": "Employee ESI",
     }
+    salary_template = _effective_salary_template(structure)
+    if salary_template:
+        overrides = structure.employee_overrides or {}
+        configured["transport allowance"] = (
+            "earnings",
+            _transport_allowance_amount(
+                _salary_template_basic_amount(structure),
+                overrides.get("transport_pct", getattr(salary_template, "transport_pct", None)),
+                overrides.get("transport_flat", salary_template.transport_flat),
+            ),
+        )
+        labels["transport allowance"] = "Transport Allowance"
     rows = []
     for key, (category, amount) in configured.items():
         rows.append({
@@ -580,6 +677,7 @@ def _generated_pdf_needs_refresh(payslip):
     return (
         template.get("_reference_pdf_render_version") != REFERENCE_PDF_RENDER_VERSION
         or template.get("_employer_pf_display_version") != EMPLOYER_PF_PDF_DISPLAY_VERSION
+        or template.get("_transport_allowance_display_version") != TRANSPORT_ALLOWANCE_PDF_DISPLAY_VERSION
         or (
             template.get("layout_key") == "vkalpa_innovations"
             and template.get("_pdf_renderer_version") != VKALPA_PDF_RENDER_VERSION
@@ -594,6 +692,7 @@ def _generate_record_pdf(payslip):
     template = copy.deepcopy(payslip.template_snapshot or _company_template(payslip.company_name))
     template["_reference_pdf_render_version"] = REFERENCE_PDF_RENDER_VERSION
     template["_employer_pf_display_version"] = EMPLOYER_PF_PDF_DISPLAY_VERSION
+    template["_transport_allowance_display_version"] = TRANSPORT_ALLOWANCE_PDF_DISPLAY_VERSION
     payslip.template_snapshot = template
     if template.get("layout_key") == "vkalpa_innovations":
         template["_pdf_renderer_version"] = VKALPA_PDF_RENDER_VERSION
@@ -653,6 +752,34 @@ def _apply_payslip_payload(payslip, payload, user):
             raise ValueError("The selected employee does not match the selected category.")
     earnings = _component_rows(payload.get("earnings", []), "Earnings")
     deductions = _component_rows(payload.get("deductions", []), "Deductions")
+    structure = SalaryStructure.query.filter_by(user_id=user.id).first()
+    component_percentages = _salary_component_percentages(structure)
+    transport_rate = component_percentages.get("transport allowance")
+    if transport_rate and transport_rate.get("percentage") is not None:
+        basic_salary = next(
+            (item for item in earnings if _canonical_component(item["name"]) == "basic salary"),
+            None,
+        )
+        if basic_salary:
+            calculated_transport = _transport_allowance_amount(
+                basic_salary["amount"],
+                transport_rate["percentage"],
+                (structure.employee_overrides or {}).get(
+                    "transport_flat",
+                    structure.salary_template.transport_flat,
+                ),
+            )
+            transport_allowance = next(
+                (item for item in earnings if _canonical_component(item["name"]) == "transport allowance"),
+                None,
+            )
+            if transport_allowance:
+                transport_allowance["amount"] = float(calculated_transport)
+            else:
+                earnings.append({
+                    "name": "Transport Allowance",
+                    "amount": float(calculated_transport),
+                })
     gross = sum((Decimal(str(item["amount"])) for item in earnings), Decimal("0"))
     gross = gross.quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
 
@@ -704,7 +831,6 @@ def _apply_payslip_payload(payslip, payload, user):
     payslip.company_name = company_name
     employee_info = _make_employee_snapshot(user, payload.get("employee_info", {}))
     source_employee_info = payload.get("employee_info", {})
-    structure = SalaryStructure.query.filter_by(user_id=user.id).first()
     salary_structure_name = (
         source_employee_info.get("salary_structure_name")
         if isinstance(source_employee_info, dict) else None
@@ -744,7 +870,7 @@ def _preview_payload_for_user(
     if attendance is None:
         # Contract Payroll passes the days entered by hand instead (no attendance).
         attendance = _attendance_for_period(user.id, month, year)
-    salary_template = salary_template_override or structure.salary_template
+    salary_template = _effective_salary_template(structure, salary_template_override)
     if salary_template:
         if salary_template.company_name != user.company_name:
             raise ValueError(f"{user.full_name}'s salary structure belongs to another company.")
@@ -772,12 +898,16 @@ def _preview_payload_for_user(
         hra = money(monthly_ctc * percentage("hra_pct") / 100)
         special = money(monthly_ctc * percentage("special_allowance_pct") / 100)
         other = money(monthly_ctc * percentage("other_allowance_pct") / 100)
-        transport = amount_override("transport_flat", salary_template.transport_flat)
+        transport = _transport_allowance_amount(
+            basic,
+            overrides.get("transport_pct", getattr(salary_template, "transport_pct", None)),
+            amount_override("transport_flat", salary_template.transport_flat),
+        )
         earnings = [
             {"name": name, "amount": float(value)}
             for name, value in (
                 ("Basic Salary", basic), ("HRA", hra), ("Special Allowance", special),
-                ("Other Allowance", other), ("Transport", transport),
+                ("Other Allowance", other), ("Transport Allowance", transport),
             )
         ]
         custom_earnings = _component_rows(structure.custom_earnings or [], "Earnings")
@@ -1158,8 +1288,12 @@ def get_structure(user_id):
     result["has_current_month_payslip"] = Payslip.query.filter_by(
         user_id=user_id, month=month, year=year,
     ).first() is not None
-    salary_template = structure.salary_template
-    result["salary_template"] = salary_template.to_dict() if salary_template else None
+    salary_template = _effective_salary_template(structure)
+    result["salary_template"] = (
+        salary_template.to_dict()
+        if salary_template and hasattr(salary_template, "to_dict")
+        else vars(salary_template) if salary_template else None
+    )
     if salary_template:
         overrides = structure.employee_overrides or {}
         percentages = overrides.get("component_percentages") or {}
@@ -1167,7 +1301,7 @@ def get_structure(user_id):
             result["salary_template"][field] = percentages.get(field, result["salary_template"][field])
         for field in (
             "transport_flat", "employee_pf_rate_pct", "employer_pf_rate_pct",
-            "employer_pf_flat", "professional_tax_flat", "tds_flat",
+            "transport_pct", "employer_pf_flat", "professional_tax_flat", "tds_flat",
         ):
             result["salary_template"][field] = overrides.get(field, result["salary_template"][field])
         result["salary_template"]["insurance_amounts"] = {
@@ -1480,15 +1614,7 @@ def payroll_coverage():
             "manager_name": managers.get(u.manager_id),
             "has_structure": st is not None,
             "monthly_gross": (
-                round(
-                    float(st.annual_ctc or 0) / 12 * (
-                        (st.employee_overrides or {}).get("component_percentages", {}).get("basic_pct", st.salary_template.basic_pct)
-                        + (st.employee_overrides or {}).get("component_percentages", {}).get("hra_pct", st.salary_template.hra_pct)
-                        + (st.employee_overrides or {}).get("component_percentages", {}).get("special_allowance_pct", st.salary_template.special_allowance_pct)
-                        + (st.employee_overrides or {}).get("component_percentages", {}).get("other_allowance_pct", st.salary_template.other_allowance_pct)
-                    ) / 100 + float((st.employee_overrides or {}).get("transport_flat", st.salary_template.transport_flat) or 0),
-                    2,
-                )
+                float(_salary_template_monthly_gross(st))
                 if st and st.salary_template else st.gross if st else None
             ),
             "monthly_net": (
@@ -1702,6 +1828,12 @@ def payroll_people():
             ),
             "salary_structure_published_at": publication["published_at"] if publication else None,
             "salary_structure_published_by": publication["published_by"] if publication else None,
+            "salary_structure_publication_status": (
+                publication["publication_status"]
+                if publication else (
+                    "Pending" if structure and structure.salary_template_id else None
+                )
+            ),
             "earnings": _salary_component_rows(structure, template, "earnings") if structure and template else [],
             "deductions": _salary_component_rows(structure, template, "deductions") if structure and template else [],
         })
@@ -1718,8 +1850,14 @@ def manager_payroll_people():
     people_query = User.query.filter_by(is_active=True)
     if get_jwt().get("role") != SUPER_ADMIN:  # Super Admin sees the whole organisation
         people_query = people_query.filter_by(manager_id=actor_id)
-    for user in people_query.order_by(User.full_name.asc()).all():
+    users = people_query.order_by(User.full_name.asc()).all()
+    activity_by_employee = _salary_structure_activity_by_employee(user.id for user in users)
+    for user in users:
         structure = SalaryStructure.query.filter_by(user_id=user.id).first()
+        publication = _published_salary_structure_state(
+            activity_by_employee.get(user.id),
+            structure.salary_template_id if structure else None,
+        )
         people.append({
             "id": user.id,
             "full_name": user.full_name,
@@ -1731,6 +1869,14 @@ def manager_payroll_people():
             "salary_structure": (
                 {"salary_template_id": structure.salary_template_id}
                 if structure else None
+            ),
+            "salary_structure_published_at": publication["published_at"] if publication else None,
+            "salary_structure_published_by": publication["published_by"] if publication else None,
+            "salary_structure_publication_status": (
+                publication["publication_status"]
+                if publication else (
+                    "Pending" if structure and structure.salary_template_id else None
+                )
             ),
         })
     return jsonify(people)
@@ -1889,21 +2035,28 @@ def publish_employee_salary_structure(user_id):
 
     activity = _salary_structure_activity_by_employee([employee.id]).get(employee.id)
     current_publication = _published_salary_structure_state(activity, template.id)
-    if current_publication:
-        return jsonify({
-            **current_publication,
-            "already_published": True,
-            "notification_sent": False,
-        })
+    is_republication = current_publication is not None
 
     actor_id = int(get_jwt_identity())
+    publication_action = (
+        "salary_structure_republished"
+        if is_republication
+        else "salary_structure_published"
+    )
+    template_values = template.to_dict()
+    employee_overrides = dict(structure.employee_overrides or {})
+    employee_overrides["published_template_snapshot"] = template_values
+    structure.employee_overrides = employee_overrides
     event = _record_payroll_audit(
         employee.id,
         actor_id,
-        "salary_structure_published",
+        publication_action,
         new={
             "salary_template_id": template.id,
             "salary_template_name": template.name,
+            "salary_template_values": template_values,
+            "employee_overrides": employee_overrides,
+            "annual_ctc": float(structure.annual_ctc),
         },
     )
     try:
@@ -1915,13 +2068,22 @@ def publish_employee_salary_structure(user_id):
 
     notification_sent = send_push(
         employee.id,
-        "Salary structure published",
-        "Your salary structure has been published. Contact Finance & Operations if you have questions.",
-        data={"type": "salary_structure_published", "employee_id": employee.id},
+        "Salary structure republished" if is_republication else "Salary structure published",
+        (
+            "Your salary structure has been republished with the latest template values."
+            if is_republication
+            else "Your salary structure has been published. Contact Finance & Operations if you have questions."
+        ),
+        data={
+            "type": "salary_structure_published",
+            "employee_id": employee.id,
+        },
     )
     return jsonify({
         "published_at": event.created_at.isoformat() if event.created_at else None,
         "published_by": actor_id,
+        "publication_status": "Republished" if is_republication else "Published",
+        "republished": is_republication,
         "already_published": False,
         "notification_sent": notification_sent,
     })
@@ -2711,19 +2873,22 @@ def _validated_salary_template_values(payload, existing=None):
 
     numeric_fields = (
         "basic_pct", "hra_pct", "special_allowance_pct", "other_allowance_pct",
-        "transport_flat", "employee_pf_rate_pct", "employer_pf_rate_pct",
+        "transport_flat", "transport_pct", "employee_pf_rate_pct", "employer_pf_rate_pct",
         "employer_pf_flat", "professional_tax_flat", "tds_flat", "pf_employee_pct", "esi_employee_pct",
         "insurance_pct", "tds_pct",
     )
     percentage_fields = {
         "basic_pct", "hra_pct", "special_allowance_pct", "other_allowance_pct",
-        "employee_pf_rate_pct", "employer_pf_rate_pct", "pf_employee_pct",
+        "transport_pct", "employee_pf_rate_pct", "employer_pf_rate_pct", "pf_employee_pct",
         "esi_employee_pct", "insurance_pct", "tds_pct",
     }
     for field in numeric_fields:
         if field not in payload and existing is None:
             continue
         if field not in payload:
+            continue
+        if field == "transport_pct" and payload[field] in (None, ""):
+            values[field] = None
             continue
         amount = _decimal_amount(payload[field], field.replace("_", " ").title())
         if field in percentage_fields and amount > 100:
@@ -3243,15 +3408,18 @@ def update_template_employee_override(template_id, user_id):
     if not isinstance(payload, dict):
         return jsonify({"message": "Employee salary overrides must be a JSON object."}), 400
     allowed_amounts = (
-        "transport_flat", "employee_pf_rate_pct", "employer_pf_rate_pct", "employer_pf_flat",
+        "transport_flat", "transport_pct", "employee_pf_rate_pct", "employer_pf_rate_pct", "employer_pf_flat",
         "professional_tax_flat", "tds_flat",
     )
     overrides = dict(structure.employee_overrides or {})
     try:
         for field in allowed_amounts:
             if field in payload:
+                if field == "transport_pct" and payload[field] in (None, ""):
+                    overrides.pop(field, None)
+                    continue
                 value = _decimal_amount(payload[field], field.replace("_", " ").title())
-                if field.endswith("_rate_pct") and value > 100:
+                if (field.endswith("_rate_pct") or field == "transport_pct") and value > 100:
                     raise ValueError(f"{field.replace('_', ' ').title()} must not exceed 100%.")
                 overrides[field] = float(value)
         if "component_percentages" in payload:

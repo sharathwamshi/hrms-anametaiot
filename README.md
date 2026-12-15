@@ -333,7 +333,8 @@ and apply these migrations in order, only if their schema changes are not alread
 `backend/migration_reusable_salary_structures.sql`, then
 `migration_payslip_management.sql`, and
 `backend/migration_salary_template_arrears.sql`, then
-`backend/migration_salary_template_arrears_by_employee.sql`. Existing employees are assigned to Acknowledger First
+`backend/migration_salary_template_arrears_by_employee.sql`, then
+`backend/migration_transport_allowance_percentage.sql`. Existing employees are assigned to Acknowledger First
 Pvt Ltd (AFPL) by the company migration; Finance and Operations can manage assignment across
 the three supported companies. The shared `/payroll` page provides the salary-structure
 editor and generated-payslip management. Finance & Accounts and Operations can assign
@@ -347,6 +348,11 @@ permissions do not grant Finance or Operations broader employee-edit access. Con
 placeholders can be configured with `ANA_META_IOT_ADDRESS`, `ACKNOWLEDGER_FIRST_ADDRESS`,
 and `VKALPA_INNOVATIONS_ADDRESS`. Template arrears are limited to one selected employee and
 payroll month. The application does not run these migrations automatically.
+The transport allowance migration adds an optional percentage to salary templates; existing
+flat transport amounts and payslip records are preserved.
+Salary structure publishing and republishing is tracked per employee; the employee's last
+published template values are stored in the existing salary-structure overrides and used for
+future payslips. Existing payslip records are not changed, and this feature requires no migration.
 
 For employee self-service location, apply
 `backend/migration_employee_profile_details.sql` before deploying the updated application.
