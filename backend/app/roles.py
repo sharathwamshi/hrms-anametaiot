@@ -15,7 +15,6 @@ EMPLOYEE = "employee"
 SUPER_ADMIN = "super_admin"
 ADMIN = "admin"
 TEAM_LEAD = "team_lead"
-DEVELOPER = "developer"
 TESTER_QA = "tester_qa"
 SCRUM_MASTER = "scrum_master"
 BUSINESS_ANALYST = "business_analyst"
@@ -33,7 +32,6 @@ ALL_ROLES = [
     SUPER_ADMIN,
     ADMIN,
     TEAM_LEAD,
-    DEVELOPER,
     TESTER_QA,
     SCRUM_MASTER,
     BUSINESS_ANALYST,
@@ -46,7 +44,6 @@ ROLE_LABELS = {
     ADMIN: "Admin",
     MANAGER: "Manager",
     TEAM_LEAD: "Team Lead",
-    DEVELOPER: "Developer",
     TESTER_QA: "Tester / QA",
     SCRUM_MASTER: "Scrum Master",
     BUSINESS_ANALYST: "Business Analyst",

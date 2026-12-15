@@ -18,6 +18,7 @@ PROFILE_FIELDS = {
     "phone": (20, True),
     "date_of_birth": (None, True),
     "gender": (30, True),
+    "blood_group": (10, True),
     "residential_address": (2000, True),
     "permanent_address": (2000, True),
     "emergency_contact_name": (150, True),

@@ -10,7 +10,6 @@ from app.models import Department, User
 from app.roles import (
     ADMIN,
     BUSINESS_ANALYST,
-    DEVELOPER,
     EMPLOYEE,
     HR,
     HR_EXECUTIVE,
@@ -74,7 +73,6 @@ class EmployeeRoleDesignationOptionsTests(unittest.TestCase):
         new_roles = (
             ADMIN,
             TEAM_LEAD,
-            DEVELOPER,
             TESTER_QA,
             SCRUM_MASTER,
             BUSINESS_ANALYST,
@@ -142,6 +140,13 @@ class EmployeeRoleDesignationOptionsTests(unittest.TestCase):
         self.assertEqual(invalid_update.status_code, 400)
         self.assertEqual(db.session.get(User, employee_id).role, EMPLOYEE)
 
+        invalid_developer_create = self.client.post(
+            "/api/employees",
+            headers=self.hr_headers,
+            json=self.employee_payload("INVALID-DEVELOPER", "developer", "Developer"),
+        )
+        self.assertEqual(invalid_developer_create.status_code, 400)
+
     def test_admin_label_does_not_grant_employee_management_access(self):
         response = self.client.post(
             "/api/employees",
@@ -184,7 +189,7 @@ class EmployeeRoleDesignationOptionsTests(unittest.TestCase):
         employee = db.session.get(User, created.get_json()["id"])
         employee.employment_status = "resignation_pending"
 
-        second = self.employee_payload("FILTER-2", DEVELOPER, "Engineer")
+        second = self.employee_payload("FILTER-2", TESTER_QA, "Engineer")
         second["company_name"] = PAYROLL_COMPANIES[0]
         self.assertEqual(
             self.client.post("/api/employees", headers=self.hr_headers, json=second).status_code,

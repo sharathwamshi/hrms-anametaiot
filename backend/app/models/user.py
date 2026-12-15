@@ -26,6 +26,7 @@ class User(db.Model):
     password_hash = db.Column(db.String(255), nullable=False)
     date_of_birth = db.Column(db.Date, nullable=True)
     gender = db.Column(db.String(30), nullable=True)
+    blood_group = db.Column(db.String(10), nullable=True)
     residential_address = db.Column(db.Text, nullable=True)
     permanent_address = db.Column(db.Text, nullable=True)
     emergency_contact_name = db.Column(db.String(150), nullable=True)
@@ -152,6 +153,7 @@ class User(db.Model):
             "phone": self.phone,
             "date_of_birth": self.date_of_birth.isoformat() if self.date_of_birth else None,
             "gender": self.gender,
+            "blood_group": self.blood_group,
             "residential_address": self.residential_address,
             "permanent_address": self.permanent_address,
             "emergency_contact_name": self.emergency_contact_name,
