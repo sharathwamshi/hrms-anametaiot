@@ -76,7 +76,12 @@ def _draw_rupee(c, x, y, size, color):
     c.restoreState()
 
 
-def _draw_amount(c, right_x, y, value, *, size=8, color=colors.black):
+def _draw_amount(c, right_x, y, value, *, size=8, color=colors.black, zero_as_dash=False):
+    if zero_as_dash and float(value or 0) == 0:
+        c.setFillColor(color)
+        c.setFont(FONT_REGULAR, size)
+        c.drawRightString(right_x, y, "-")
+        return
     text = _inr(value)
     text_width = stringWidth(text, FONT_REGULAR, size)
     symbol_width = size * 0.82
@@ -195,7 +200,12 @@ def _component_table(
             title == "DEDUCTIONS"
             and str(item.get("name") or "").strip().casefold() in {"employer pf", "employer provident fund"}
         )
+        is_transport_allowance = (
+            title == "EARNINGS"
+            and str(item.get("name") or "").strip().casefold() in {"transport", "transport allowance"}
+        )
         employer_pf_rate = (salary_component_percentages or {}).get("employer pf")
+        transport_rate = (salary_component_percentages or {}).get("transport allowance")
         label = item.get("name")
         show_employer_pf_rate = (
             is_employer_pf
@@ -204,6 +214,13 @@ def _component_table(
         )
         if show_employer_pf_rate:
             rate = float(employer_pf_rate["percentage"])
+        show_transport_rate = (
+            is_transport_allowance
+            and transport_rate
+            and transport_rate.get("percentage") is not None
+        )
+        if show_transport_rate:
+            transport_percentage = float(transport_rate["percentage"])
         _draw_wrapped(
             c,
             label,
@@ -219,9 +236,19 @@ def _component_table(
             c.setFillColor(colors.HexColor("#1F2937"))
             c.setFont(FONT_REGULAR, 5.5)
             c.drawString(x + 8, text_y, f"{rate:g}% of Basic")
+        if show_transport_rate:
+            c.setFillColor(colors.HexColor("#1F2937"))
+            c.setFont(FONT_REGULAR, 5.5)
+            c.drawString(x + 8, text_y, f"{transport_percentage:g}% of Basic Salary")
         c.setFont(FONT_REGULAR, 7)
-        _draw_amount(c, x + label_width + value_width - 5, text_y, item.get("amount"), size=6.5)
-        _draw_amount(c, x + width - 8, text_y, item.get("mtd"), size=6.5)
+        _draw_amount(
+            c, x + label_width + value_width - 5, text_y, item.get("amount"),
+            size=6.5, zero_as_dash=True,
+        )
+        _draw_amount(
+            c, x + width - 8, text_y, item.get("mtd"),
+            size=6.5, zero_as_dash=True,
+        )
         y = row_bottom
 
     c.setFillColor(colors.HexColor("#E8F0F5") if variant == "acknowledger" else (
@@ -444,6 +471,7 @@ def generate_reference_payslip_pdf(
     earnings_bottom = _component_table(
         c, 20, tables_top, table_width, "EARNINGS", earnings, gross_earnings,
         primary, accent, variant=variant,
+        salary_component_percentages=(employee_info or {}).get("salary_component_percentages"),
     )
     deductions_bottom = _component_table(
         c, 20 + table_width + gap, tables_top, table_width, "DEDUCTIONS", deductions, total_deductions,

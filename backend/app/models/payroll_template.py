@@ -20,6 +20,7 @@ class SalaryTemplate(db.Model):
     special_allowance_pct = db.Column(db.Float, default=20)
     other_allowance_pct = db.Column(db.Float, default=10)
     transport_flat = db.Column(db.Float, nullable=False, default=0)
+    transport_pct = db.Column(db.Float, nullable=True)
 
     # Deductions — percentages of CTC (kept simple/configurable, same
     # approach as the rest of Payroll — see README for the statutory-slab
@@ -65,6 +66,7 @@ class SalaryTemplate(db.Model):
             "special_allowance_pct": self.special_allowance_pct,
             "other_allowance_pct": self.other_allowance_pct,
             "transport_flat": self.transport_flat,
+            "transport_pct": self.transport_pct,
             "pf_employee_pct": self.pf_employee_pct,
             "esi_employee_pct": self.esi_employee_pct,
             "insurance_pct": self.insurance_pct,

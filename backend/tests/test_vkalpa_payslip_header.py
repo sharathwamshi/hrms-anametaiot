@@ -71,6 +71,7 @@ def test_all_company_layouts_use_shared_font_and_ana_meta_net_pay_layout():
             assert "YTD" not in text
             assert "Current" in text
             assert "MTD" in text
+            assert text.count("- -") >= 5
             words = page.extract_words()
             pan = next(word for word in words if word["text"] == "PAN")
             pay_mode = next(word for word in words if word["text"] == "Mode")

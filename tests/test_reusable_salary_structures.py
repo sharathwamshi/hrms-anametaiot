@@ -179,7 +179,14 @@ with app.app_context():
     absent_preview = client.post(
         "/api/payroll/templates/preview",
         headers=finance_headers,
-        json={**structure_payload, "user_id": employee.id, "month": 4, "year": 2026},
+        json={
+            **structure_payload,
+            "transport_flat": 0,
+            "tds_flat": 1500,
+            "user_id": employee.id,
+            "month": 4,
+            "year": 2026,
+        },
     )
     assert absent_preview.status_code == 200, absent_preview.get_json()
     absent_components = absent_preview.get_json()["components"]
@@ -203,6 +210,12 @@ with app.app_context():
     assert assigned.status_code == 200, assigned.get_json()
     assert SalaryStructure.query.filter_by(user_id=employee.id).count() == 1
 
+    saved_template = db.session.get(SalaryTemplate, salary_template["id"])
+    saved_transport_flat = saved_template.transport_flat
+    saved_tds_flat = saved_template.tds_flat
+    saved_template.transport_flat = 0
+    saved_template.tds_flat = 1500
+    db.session.commit()
     invalid_payroll_preview = client.post(
         "/api/payroll/preview-bulk",
         headers=finance_headers,
@@ -214,6 +227,9 @@ with app.app_context():
             "user_ids": [employee.id],
         },
     )
+    saved_template.transport_flat = saved_transport_flat
+    saved_template.tds_flat = saved_tds_flat
+    db.session.commit()
     assert invalid_payroll_preview.status_code == 400
     assert "deductions exceed gross earnings" in invalid_payroll_preview.get_json()["message"]
 
@@ -329,7 +345,7 @@ with app.app_context():
     for component in (
         "Basic Salary", "HRA", "Special Allowance", "Other Allowance", "Transport",
         "Employee PF", "Insurance", "Professional Tax", "TDS", "Employer PF", "Absent",
-        "Arrears - Prior period", "YTD", "MTD", "Amount in Words",
+        "Arrears - Prior period", "Current", "MTD", "Amount in Words",
     ):
         assert component in pdf_text
     assert "Rupees and Forty Eight Paise Only" in pdf_text
@@ -393,6 +409,7 @@ with app.app_context():
     assert published.status_code == 200, published.get_json()
     assert published.get_json()["already_published"] is False
     assert published.get_json()["published_at"] is not None
+    assert published.get_json()["publication_status"] == "Published"
     assert published.get_json()["notification_sent"] is True
     send_push.assert_called_once_with(
         employee.id,
@@ -403,15 +420,26 @@ with app.app_context():
     saved_people = client.get("/api/payroll/people", headers=finance_headers)
     saved_employee = next(row for row in saved_people.get_json() if row["id"] == employee.id)
     assert saved_employee["salary_structure_published_at"] == published.get_json()["published_at"]
-    with patch("app.routes.payroll.send_push") as send_push:
-        duplicate_publish = client.post(
+    assert saved_employee["salary_structure_publication_status"] == "Published"
+    with patch("app.routes.payroll.send_push", return_value=True) as send_push:
+        republish = client.post(
             f"/api/payroll/people/{employee.id}/salary-structure/publish",
             headers=operations_headers,
         )
-    assert duplicate_publish.status_code == 200
-    assert duplicate_publish.get_json()["already_published"] is True
-    assert duplicate_publish.get_json()["notification_sent"] is False
-    send_push.assert_not_called()
+    assert republish.status_code == 200
+    assert republish.get_json()["already_published"] is False
+    assert republish.get_json()["republished"] is True
+    assert republish.get_json()["publication_status"] == "Republished"
+    assert republish.get_json()["notification_sent"] is True
+    send_push.assert_called_once_with(
+        employee.id,
+        "Salary structure republished",
+        "Your salary structure has been republished with the latest template values.",
+        data={"type": "salary_structure_published", "employee_id": employee.id},
+    )
+    saved_people = client.get("/api/payroll/people", headers=finance_headers)
+    saved_employee = next(row for row in saved_people.get_json() if row["id"] == employee.id)
+    assert saved_employee["salary_structure_publication_status"] == "Republished"
     personal_structure = client.put(
         f"/api/payroll/people/{employee.id}/salary-structure",
         headers=finance_headers,
@@ -421,6 +449,7 @@ with app.app_context():
     saved_people = client.get("/api/payroll/people", headers=finance_headers)
     saved_employee = next(row for row in saved_people.get_json() if row["id"] == employee.id)
     assert saved_employee["salary_structure_published_at"] is None
+    assert saved_employee["salary_structure_publication_status"] == "Pending"
     effective_structure = client.get(
         f"/api/payroll/structure/{employee.id}",
         headers=finance_headers,

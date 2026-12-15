@@ -32,6 +32,11 @@ MONTH_NAMES = [
 ]
 
 
+def _component_amount(value):
+    amount = float(value or 0)
+    return "-" if amount == 0 else f"₹{amount:,.2f}"
+
+
 def generate_payslip_pdf(
     output_path,
     company,  # dict: company_name, address
@@ -247,7 +252,7 @@ def generate_company_payslip_pdf(
 
     def component_table(heading, entries, total_label, total, header_color):
         rows = [[heading, "Amount"]]
-        rows.extend([[safe(item["name"]), f"₹{float(item['amount']):,.2f}"] for item in entries])
+        rows.extend([[safe(item["name"]), _component_amount(item["amount"])] for item in entries])
         rows.append([total_label, f"₹{float(total):,.2f}"])
         table = Table(rows, colWidths=[66 * mm, 26 * mm], repeatRows=1)
         table.setStyle(TableStyle([
