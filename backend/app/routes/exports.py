@@ -231,6 +231,45 @@ def _guard_viewer():
     return claims, int(get_jwt_identity()), None
 
 
+def _company_filter():
+    raw_companies = request.args.get("companies", "").strip()
+    if not raw_companies:
+        return None, None
+
+    companies = list(dict.fromkeys(
+        name.strip() for name in raw_companies.split(",") if name.strip()
+    ))
+    if not companies:
+        return None, None
+
+    available = {
+        name for (name,) in db.session.query(User.company_name)
+        .filter(User.company_name.isnot(None), User.company_name != "")
+        .distinct()
+        .all()
+    }
+    unknown = sorted(set(companies) - available)
+    if unknown:
+        return None, (jsonify({"message": "Select company names from the available list."}), 400)
+    return companies, None
+
+
+@bp.get("/attendance/export/team/companies")
+@jwt_required()
+def export_team_attendance_companies():
+    _, _, err = _guard_viewer()
+    if err:
+        return err
+    companies = [
+        name for (name,) in db.session.query(User.company_name)
+        .filter(User.company_name.isnot(None), User.company_name != "")
+        .distinct()
+        .order_by(User.company_name.asc())
+        .all()
+    ]
+    return jsonify(companies)
+
+
 @bp.get("/attendance/export/team")
 @jwt_required()
 def export_team_attendance():
@@ -243,6 +282,9 @@ def export_team_attendance():
     if err:
         return err
     first, last = rng
+    companies, err = _company_filter()
+    if err:
+        return err
     scope = att._viewer_scope(claims, viewer_id)
     if request.args.get("user_id"):
         try:
@@ -252,7 +294,14 @@ def export_team_attendance():
         if uid not in scope:
             return jsonify({"message": "You do not have permission to export this person's attendance."}), 403
         scope = {uid}
-    users = (User.query.filter(User.id.in_(scope or {0}), User.is_active.is_(True), User.role != "contract_employee")
+    user_query = User.query.filter(
+        User.id.in_(scope or {0}),
+        User.is_active.is_(True),
+        User.role != "contract_employee",
+    )
+    if companies:
+        user_query = user_query.filter(User.company_name.in_(companies))
+    users = (user_query
              .order_by(User.full_name.asc()).all())
     days = (last - first).days + 1
     if len(users) * days > MAX_GRID_CELLS:
@@ -278,7 +327,21 @@ def export_team_day():
         target = datetime.strptime(request.args.get("date", company_today().isoformat()), "%Y-%m-%d").date()
     except ValueError:
         return jsonify({"message": "date must be YYYY-MM-DD."}), 400
+    companies, err = _company_filter()
+    if err:
+        return err
     data = att._build_overview(claims, viewer_id, target)
+    if companies and data["people"]:
+        user_ids = [person["user"]["id"] for person in data["people"]]
+        company_by_user = dict(
+            db.session.query(User.id, User.company_name)
+            .filter(User.id.in_(user_ids))
+            .all()
+        )
+        data["people"] = [
+            person for person in data["people"]
+            if company_by_user.get(person["user"]["id"]) in companies
+        ]
     rows = []
     for p in data["people"]:
         u, rec = p["user"], p["record"] or {}

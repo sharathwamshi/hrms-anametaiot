@@ -54,6 +54,9 @@ with app.app_context():
     r2 = mk("R2", "r2@t.com", "Meera Recruiter", HR_RECRUITER, manager_id=mgr.id)
     stranger = mk("R4", "r4@t.com", "Not Mine", HR_RECRUITER, manager_id=mgr2.id)
     contract = mk("C1", "c1@t.com", "Contract Chandan", CONTRACT_EMPLOYEE, manager_id=mgr.id)
+    r1.company_name = "Acknowledger First Pvt Ltd"
+    r2.company_name = "Vkalpa Innovations"
+    stranger.company_name = "Ana Meta IoT"
     db.session.add(OfficeLocation(name="HQ", latitude=12.9716, longitude=77.5946, radius_meters=150))
     reason = AttendanceRegularizationReason(label="Forgot to clock in", is_active=True)
     retired = AttendanceRegularizationReason(label="Old rule", is_active=False)
@@ -261,12 +264,54 @@ with app.app_context():
     ok("a reason that looks like a formula is neutralised", str(cell).startswith("'="), cell)
 
     # ======================= E. Manager exports =============================================
+    companies_response = c.get('/api/attendance/export/team/companies', headers=H['mgr'])
+    ok("company choices are fetched dynamically from employee records",
+       companies_response.status_code == 200
+       and set(companies_response.get_json()) == {
+           "Acknowledger First Pvt Ltd", "Vkalpa Innovations", "Ana Meta IoT",
+       }, companies_response.get_json())
     r = c.get(f'/api/attendance/export/team?from={D3.isoformat()}&to={TODAY.isoformat()}', headers=H['mgr'])
     ok("manager downloads team attendance", r.status_code == 200 and 'spreadsheetml' in r.headers['Content-Type'])
     sheets = xl(r)
     hdr, rows = table(sheets['Daily summary'])
     names = {x[hdr.index('Employee')] for x in rows if x[0] is not None}
     ok("manager's file has ONLY their own reports (no strangers, no contract staff)", names == {"Sneha Recruiter", "Meera Recruiter"}, names)
+    filtered = c.get(
+        '/api/attendance/export/team',
+        headers=H['mgr'],
+        query_string={
+            "from": D3.isoformat(),
+            "to": TODAY.isoformat(),
+            "companies": "Acknowledger First Pvt Ltd",
+        },
+    )
+    filtered_hdr, filtered_rows = table(xl(filtered)['Daily summary'])
+    filtered_names = {
+        row[filtered_hdr.index('Employee')]
+        for row in filtered_rows if row[0] is not None
+    }
+    ok("range export filters to one selected company", filtered.status_code == 200 and filtered_names == {"Sneha Recruiter"}, filtered_names)
+    filtered = c.get(
+        '/api/attendance/export/team',
+        headers=H['mgr'],
+        query_string={
+            "from": D3.isoformat(),
+            "to": TODAY.isoformat(),
+            "companies": "Acknowledger First Pvt Ltd,Vkalpa Innovations",
+        },
+    )
+    filtered_hdr, filtered_rows = table(xl(filtered)['Daily summary'])
+    filtered_names = {
+        row[filtered_hdr.index('Employee')]
+        for row in filtered_rows if row[0] is not None
+    }
+    ok("range export combines multiple selected companies", filtered.status_code == 200 and filtered_names == {"Sneha Recruiter", "Meera Recruiter"}, filtered_names)
+    ok("range export rejects unknown company names",
+       c.get(
+           '/api/attendance/export/team',
+           headers=H['mgr'],
+           query_string={"companies": "Not a company"},
+       ).status_code == 400)
     hs, rs = table(sheets['Check-in details'])
     ok("manager export includes authorized coordinates and photo columns", location_photo_headers <= set(hs), hs)
     manager_detail = next(
@@ -300,6 +345,20 @@ with app.app_context():
     who = {x[hdr.index('Employee')]: x for x in rows if x[0]}
     ok("team-day export lists everyone incl. people who haven't clocked in", set(who) == {"Sneha Recruiter", "Meera Recruiter"} and who["Sneha Recruiter"][hdr.index('Check-ins')] == 2, who)
     ok("team-day export has last-known location for a manager", who["Sneha Recruiter"][hdr.index('Last known latitude')] not in ("", None))
+    filtered_day = c.get(
+        '/api/attendance/export/team-day',
+        headers=H['mgr'],
+        query_string={"date": TODAY.isoformat(), "companies": "Vkalpa Innovations"},
+    )
+    filtered_day_hdr, filtered_day_rows = table(xl(filtered_day)['Team today'])
+    filtered_day_names = {
+        row[filtered_day_hdr.index('Employee')]
+        for row in filtered_day_rows if row[0]
+    }
+    ok("selected-day export filters by company without changing report columns",
+       filtered_day.status_code == 200
+       and filtered_day_names == {"Meera Recruiter"}
+       and filtered_day_hdr == hdr, filtered_day_names)
     hdr_ops, rows_ops = table(xl(c.get(f'/api/attendance/export/team-day?date={TODAY.isoformat()}', headers=H['ops']))['Team today'])
     ok("team-day export hides last-known location from Operations", all(x[hdr_ops.index('Last known latitude')] in ("", None) for x in rows_ops if x[0]))
     ok("team-day bad date is a 400", c.get('/api/attendance/export/team-day?date=nope', headers=H['mgr']).status_code == 400)
