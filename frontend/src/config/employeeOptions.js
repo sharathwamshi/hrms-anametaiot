@@ -11,4 +11,9 @@ export const DESIGNATION_OPTIONS = [
   "Assistant HR Manager",
   "Head of HR",
   "HR Intern",
+  "Developer",
+  "Software Developer",
+  "Python Developer",
+  "Full Stack Developer",
+  "Frontend Developer",
 ];

@@ -13,7 +13,6 @@ test("role labels include requested roles and retain current HRMS roles", () => 
     ADMIN: "Admin",
     MANAGER: "Manager",
     TEAM_LEAD: "Team Lead",
-    DEVELOPER: "Developer",
     TESTER_QA: "Tester / QA",
     SCRUM_MASTER: "Scrum Master",
     BUSINESS_ANALYST: "Business Analyst",
@@ -30,6 +29,8 @@ test("role labels include requested roles and retain current HRMS roles", () => 
   for (const [key, label] of Object.entries(expectedRoles)) {
     assert.equal(ROLE_LABELS[ROLES[key]], label);
   }
+  assert.equal(ROLES.DEVELOPER, undefined);
+  assert.equal(ROLE_LABELS.Developer, undefined);
 });
 
 test("designation suggestions include all requested titles", () => {
@@ -46,6 +47,11 @@ test("designation suggestions include all requested titles", () => {
     "Assistant HR Manager",
     "Head of HR",
     "HR Intern",
+    "Developer",
+    "Software Developer",
+    "Python Developer",
+    "Full Stack Developer",
+    "Frontend Developer",
   ]);
 });
 

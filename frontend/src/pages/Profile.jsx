@@ -116,7 +116,7 @@ export default function Profile() {
     try {
       const editableFields = [
         "full_name", "email", "phone", "date_of_birth", "gender",
-        "residential_address", "permanent_address", "emergency_contact_name",
+        "blood_group", "residential_address", "permanent_address", "emergency_contact_name",
         "emergency_contact_relationship", "emergency_contact_phone",
         "location", "pan", "bank_account_name", "bank_account_number",
       ];
@@ -257,6 +257,12 @@ export default function Profile() {
               {editingProfile
                 ? <input maxLength={30} value={profile.gender || ""} onChange={(event) => setProfile({ ...profile, gender: event.target.value })} />
                 : <div className="profile-value">{profile.gender || "—"}</div>}
+            </div>
+            <div className="form-field">
+              <label>Blood Group</label>
+              {editingProfile
+                ? <input maxLength={10} value={profile.blood_group || ""} onChange={(event) => setProfile({ ...profile, blood_group: event.target.value })} />
+                : <div className="profile-value">{profile.blood_group || "—"}</div>}
             </div>
             <div className="form-grid">
               <div className="form-field">

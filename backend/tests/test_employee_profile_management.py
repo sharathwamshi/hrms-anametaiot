@@ -68,11 +68,20 @@ with app.app_context():
             "full_name": "Updated Employee",
             "email": "updated.employee@test.local",
             "date_of_birth": "1994-06-15",
+            "blood_group": "A+",
             "residential_address": "10 Main Street",
         },
     )
     check("employee updates permitted personal fields", response.status_code == 200)
     check("updated profile fields persisted", response.get_json()["profile"]["date_of_birth"] == "1994-06-15")
+    check("blood group is optional and persists", response.get_json()["profile"]["blood_group"] == "A+")
+    response = client.patch(
+        "/api/profile/me",
+        headers=employee_headers,
+        json={"blood_group": ""},
+    )
+    check("empty blood group is accepted", response.status_code == 200)
+    check("empty blood group clears the value", response.get_json()["profile"]["blood_group"] is None)
     response = client.patch(
         "/api/profile/me",
         headers=employee_headers,

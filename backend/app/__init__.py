@@ -11,6 +11,17 @@ def create_app(config_class=Config):
     app.config.from_object(config_class)
 
     db.init_app(app)
+    with app.app_context():
+        from sqlalchemy import inspect, text
+
+        inspector = inspect(db.engine)
+        if "users" in inspector.get_table_names():
+            user_columns = {column["name"] for column in inspector.get_columns("users")}
+            if "blood_group" not in user_columns:
+                db.session.execute(text(
+                    "ALTER TABLE users ADD COLUMN blood_group VARCHAR(10) NULL"
+                ))
+                db.session.commit()
     jwt.init_app(app)
     bcrypt.init_app(app)
     cors.init_app(
