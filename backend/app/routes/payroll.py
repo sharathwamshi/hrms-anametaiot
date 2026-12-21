@@ -19,6 +19,7 @@ from app.models import (
     SalaryStructure, Payslip, User, Attendance, LeaveRequest, SalaryTemplate, Holiday,
     CompanyPayslipTemplate, PayslipRevision, PayrollAuditLog, Department,
 )
+from app.models.payroll_template import DEFAULT_DEDUCTION_VISIBILITY, normalize_deduction_visibility
 from app.utils.security import roles_required
 from app.utils.compensation import normalize_annual_ctc
 from app.utils.reference_payslip_pdf import generate_reference_payslip_pdf
@@ -50,7 +51,7 @@ PUBLISHED_STATUSES = {"published", "updated", "paid"}
 VKALPA_PDF_RENDER_VERSION = "header-v2"
 EMPLOYER_PF_PDF_DISPLAY_VERSION = "amount-and-percentage-v2"
 TRANSPORT_ALLOWANCE_PDF_DISPLAY_VERSION = "percentage-v1"
-REFERENCE_PDF_RENDER_VERSION = "reference-pdf-v4"
+REFERENCE_PDF_RENDER_VERSION = "reference-pdf-v10"
 EMPLOYEE_INFO_FIELDS = (
     "designation", "department", "date_of_joining", "pan", "pf_number",
     "uan_number", "bank_name", "bank_account_name", "bank_account_number",
@@ -390,6 +391,32 @@ def _canonical_component(name):
     }.get(normalized, normalized)
 
 
+def _deduction_visibility_key(name):
+    return {
+        "employee pf": "employee_pf",
+        "insurance": "insurance",
+        "professional tax": "professional_tax",
+        "tds": "tds",
+        "employer pf": "employer_pf",
+        "employer provident fund": "employer_pf",
+        "income tax": "tds",
+        "absent": "absent",
+    }.get(_canonical_component(name))
+
+
+def _visible_deduction_rows(deductions, employee_info):
+    visibility = normalize_deduction_visibility(
+        (employee_info or {}).get("deduction_visibility"),
+    )
+    return [
+        item for item in deductions or []
+        if (
+            _deduction_visibility_key(item.get("name")) is None
+            or visibility[_deduction_visibility_key(item.get("name"))]
+        )
+    ]
+
+
 def _salary_component_percentages(structure, salary_template_override=None):
     salary_template = _effective_salary_template(structure, salary_template_override)
     if not salary_template:
@@ -698,18 +725,19 @@ def _generate_record_pdf(payslip):
         template["_pdf_renderer_version"] = VKALPA_PDF_RENDER_VERSION
         payslip.template_snapshot = template
     salary_rows = _payslip_rows_with_ytd_mtd(payslip)
+    employee_info = _employee_info_with_component_percentages(
+        payslip.employee_info,
+        SalaryStructure.query.filter_by(user_id=payslip.user_id).first(),
+    )
     try:
         generate_reference_payslip_pdf(
             path,
             template=template,
-            employee_info=_employee_info_with_component_percentages(
-                payslip.employee_info,
-                SalaryStructure.query.filter_by(user_id=payslip.user_id).first(),
-            ),
+            employee_info=employee_info,
             month=payslip.month,
             year=payslip.year,
             earnings=salary_rows["earnings"],
-            deductions=salary_rows["deductions"],
+            deductions=_visible_deduction_rows(salary_rows["deductions"], employee_info),
             days_present=payslip.days_present or 0,
             days_on_leave=payslip.days_on_leave or 0,
             lop_days=payslip.lop_days or 0,
@@ -829,6 +857,10 @@ def _apply_payslip_payload(payslip, payload, user):
     payslip.month = month
     payslip.year = year
     payslip.company_name = company_name
+    previous_deduction_visibility = (
+        (payslip.employee_info or {}).get("deduction_visibility")
+        if payslip.id else None
+    )
     employee_info = _make_employee_snapshot(user, payload.get("employee_info", {}))
     source_employee_info = payload.get("employee_info", {})
     salary_structure_name = (
@@ -840,6 +872,12 @@ def _apply_payslip_payload(payslip, payload, user):
     salary_component_percentages = _salary_component_percentages(structure)
     if salary_component_percentages:
         employee_info["salary_component_percentages"] = salary_component_percentages
+    salary_template = _effective_salary_template(structure)
+    employee_info["deduction_visibility"] = normalize_deduction_visibility(
+        previous_deduction_visibility
+        if payslip.id
+        else getattr(salary_template, "deduction_visibility", None)
+    )
     payslip.employee_info = employee_info
     if not payslip.template_snapshot:
         payslip.template_snapshot = _company_template(company_name)
@@ -954,6 +992,9 @@ def _preview_payload_for_user(
         employee_info["salary_component_percentages"] = _salary_component_percentages(
             structure, salary_template,
         )
+        employee_info["deduction_visibility"] = normalize_deduction_visibility(
+            getattr(salary_template, "deduction_visibility", None),
+        )
         return {
             "user_id": user.id,
             "month": month,
@@ -991,12 +1032,14 @@ def _preview_payload_for_user(
     deduction_total = sum(Decimal(str(item["amount"])) for item in deductions)
     if deduction_total > gross:
         raise ValueError(f"{user.full_name}'s total deductions exceed gross earnings.")
+    employee_info = _make_employee_snapshot(user, {})
+    employee_info["deduction_visibility"] = dict(DEFAULT_DEDUCTION_VISIBILITY)
     return {
         "user_id": user.id,
         "month": month,
         "year": year,
         "company_name": user.company_name,
-        "employee_info": _make_employee_snapshot(user, {}),
+        "employee_info": employee_info,
         "template_snapshot": template,
         "earnings": prorated,
         "deductions": deductions,
@@ -1021,6 +1064,11 @@ def _template_preview_response(user, month, year, preview):
     components = []
     for category in ("earnings", "deductions"):
         for item in preview[category]:
+            if category == "deductions" and not _visible_deduction_rows(
+                [item],
+                preview["employee_info"],
+            ):
+                continue
             key = _canonical_component(item["name"])
             components.append({
                 "category": category,
@@ -1136,6 +1184,7 @@ def preview_payslip():
             id=existing.id,
             user_id=existing.user_id,
             company_name=existing.company_name,
+            employee_info=copy.deepcopy(existing.employee_info),
             template_snapshot=copy.deepcopy(existing.template_snapshot),
         )
     else:
@@ -1153,7 +1202,7 @@ def preview_payslip():
         month=preview.month,
         year=preview.year,
         earnings=salary_rows["earnings"],
-        deductions=salary_rows["deductions"],
+        deductions=_visible_deduction_rows(salary_rows["deductions"], preview.employee_info),
         days_present=preview.days_present or 0,
         days_on_leave=preview.days_on_leave or 0,
         lop_days=preview.lop_days or 0,
@@ -2925,6 +2974,18 @@ def _validated_salary_template_values(payload, existing=None):
         insurance_amounts[str(month_number)] = float(_decimal_amount(raw_amount, "Insurance amount"))
     values["insurance_amounts"] = insurance_amounts
 
+    raw_deduction_visibility = payload.get(
+        "deduction_visibility",
+        existing.deduction_visibility if existing is not None else DEFAULT_DEDUCTION_VISIBILITY,
+    )
+    if not isinstance(raw_deduction_visibility, dict):
+        raise ValueError("Deduction visibility must be an object.")
+    if set(raw_deduction_visibility) - set(DEFAULT_DEDUCTION_VISIBILITY):
+        raise ValueError("Deduction visibility contains an unsupported component.")
+    if any(not isinstance(value, bool) for value in raw_deduction_visibility.values()):
+        raise ValueError("Each deduction visibility selection must be true or false.")
+    values["deduction_visibility"] = normalize_deduction_visibility(raw_deduction_visibility)
+
     if "arrears_by_employee" in payload:
         raw_arrears = payload["arrears_by_employee"]
         if not isinstance(raw_arrears, dict):
@@ -3088,6 +3149,7 @@ def preview_salary_template():
             "tds_flat": 0,
             "insurance_months": [],
             "insurance_amounts": {},
+            "deduction_visibility": dict(DEFAULT_DEDUCTION_VISIBILITY),
             **payload,
             "earnings_confirmed": True,
             "deductions_confirmed": True,
@@ -3212,6 +3274,10 @@ def save_employee_salary_structure(user_id):
         "description": payload.get(
             "description",
             existing.description if existing else None,
+        ),
+        "deduction_visibility": payload.get(
+            "deduction_visibility",
+            existing.deduction_visibility if existing else DEFAULT_DEDUCTION_VISIBILITY,
         ),
         "earnings_confirmed": True,
         "deductions_confirmed": True,

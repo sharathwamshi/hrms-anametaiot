@@ -334,7 +334,8 @@ and apply these migrations in order, only if their schema changes are not alread
 `migration_payslip_management.sql`, and
 `backend/migration_salary_template_arrears.sql`, then
 `backend/migration_salary_template_arrears_by_employee.sql`, then
-`backend/migration_transport_allowance_percentage.sql`. Existing employees are assigned to Acknowledger First
+`backend/migration_transport_allowance_percentage.sql`, then
+`backend/migration_salary_template_deduction_visibility.sql`. Existing employees are assigned to Acknowledger First
 Pvt Ltd (AFPL) by the company migration; Finance and Operations can manage assignment across
 the three supported companies. The shared `/payroll` page provides the salary-structure
 editor and generated-payslip management. Finance & Accounts and Operations can assign
@@ -350,6 +351,10 @@ and `VKALPA_INNOVATIONS_ADDRESS`. Template arrears are limited to one selected e
 payroll month. The application does not run these migrations automatically.
 The transport allowance migration adds an optional percentage to salary templates; existing
 flat transport amounts and payslip records are preserved.
+The deduction-visibility migration adds per-template preferences for Employee PF, Insurance,
+Professional Tax, TDS, Employer PF, and Absent. Existing templates default to displaying all
+six deductions; PDF and Excel views hide only unchecked component rows while preserving payroll
+calculations and totals.
 Salary structure publishing and republishing is tracked per employee; the employee's last
 published template values are stored in the existing salary-structure overrides and used for
 future payslips. Existing payslip records are not changed, and this feature requires no migration.
@@ -576,11 +581,13 @@ parsing, real invoice generation, tested against actual sample agreements and in
   "Standard Employee": 50% Basic / 20% HRA / 20% Special / 10% Other, 6% PF, ₹200 PT) and
   applies it to any employee's CTC instead of typing flat numbers every time. Applying a
   template computes each component from the CTC and writes it straight into that
-  employee's salary structure.
+  employee's salary structure. Finance can also save per-template deduction visibility for
+  payslip previews, downloads, and exports without changing the calculated deductions or totals.
 - **Company-specific payslip PDFs** — Ana Meta IoT, Acknowledger First Pvt Ltd, and Vkalpa
   Innovations have separate branded A4 layouts with itemized earnings and deductions,
-  net-pay totals, and amount in words. Generated and uploaded files are stored privately
-  and downloaded through an authenticated endpoint.
+  dynamic Component and Amount columns, a combined Payroll Cycle field, aligned totals,
+  net-pay totals, and amount in words. Generated and uploaded files are stored privately and
+  downloaded through an authenticated endpoint.
 
 ### The recruiting-for-vendors model
 

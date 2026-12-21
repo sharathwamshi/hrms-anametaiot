@@ -34,6 +34,7 @@ def test_all_company_layouts_use_shared_font_and_ana_meta_net_pay_layout():
                     ("HRA", 8333.33),
                     ("Special Allowance", 8333.33),
                     ("Other Allowance", 4166.67),
+                    ("Custom Quarterly Incentive", 1250),
                     ("Transport", 0),
                 )
             ],
@@ -69,15 +70,55 @@ def test_all_company_layouts_use_shared_font_and_ana_meta_net_pay_layout():
             assert "Bank Account Name" not in text
             assert "Confidential Holder" not in text
             assert "YTD" not in text
-            assert "Current" in text
-            assert "MTD" in text
-            assert text.count("- -") >= 5
+            assert "Component" in text
+            assert text.count("Amount") >= 2
+            assert "Current" not in text
+            assert "MTD" not in text
+            assert "Custom Quarterly Incentive" in text
+            assert "Payroll Cycle" in text
+            assert "01-11-26 to 30-11-26" in text
+            assert "From Date" not in text
+            assert "To Date" not in text
+            assert "Total Leaves" not in text
+            assert "Pay Mode" not in text
             words = page.extract_words()
+            earnings_title = next(
+                word for word in words
+                if word["text"] == "EARNINGS" and word["x0"] < page.width / 2
+            )
+            deductions_title = next(
+                word for word in words
+                if word["text"] == "DEDUCTIONS" and word["x0"] > page.width / 2
+            )
+            earnings_total = max(
+                (
+                    word for word in words
+                    if word["text"] == "EARNINGS" and word["x0"] < page.width / 2
+                ),
+                key=lambda word: word["top"],
+            )
+            deductions_total = max(
+                (
+                    word for word in words
+                    if word["text"] == "DEDUCTIONS" and word["x0"] > page.width / 2
+                ),
+                key=lambda word: word["top"],
+            )
+            assert abs(earnings_title["top"] - deductions_title["top"]) < 0.5
+            assert abs(earnings_total["top"] - deductions_total["top"]) < 0.5
             pan = next(word for word in words if word["text"] == "PAN")
-            pay_mode = next(word for word in words if word["text"] == "Mode")
-            assert abs(pan["top"] - pay_mode["top"]) < 1
+            account_number = next(word for word in words if word["text"] == "A/C")
+            assert abs(pan["top"] - account_number["top"]) < 1
             if company_name == "Ana Meta IoT":
                 words = page.extract_words()
+                payslip_title = next(word for word in words if word["text"] == "PAYSLIP")
+                month_label = next(word for word in words if word["text"] == "For")
+                month_name = next(word for word in words if word["text"] == "November")
+                assert abs(payslip_title["x0"] - 392) < 0.5
+                assert abs(month_label["x0"] - payslip_title["x0"]) < 0.5
+                assert abs(month_name["x0"] - payslip_title["x0"]) < 0.5
+                assert payslip_title["x0"] > 384
+                assert payslip_title["x1"] < page.width
                 note = next(word for word in words if word["text"] == "Note*")
                 disclaimer = next(word for word in words if word["text"] == "This")
                 amount_label = next(word for word in words if word["text"] == "Amount")
@@ -137,6 +178,80 @@ def test_vkalpa_header_uses_supplied_artwork_with_dynamic_pay_period():
         assert len(page.images) == 1
         assert "FOR THE MONTH OF DECEMBER" in text
         assert "01 Dec 2026 - 31 Dec 2026" in text
+        assert "01-12-26 to 31-12-26" in text
+
+
+def test_shorter_deduction_table_has_clean_spacer_and_aligned_totals():
+    pdf = io.BytesIO()
+    generate_reference_payslip_pdf(
+        pdf,
+        template=default_company_template("Acknowledger First Pvt Ltd"),
+        employee_info={"full_name": "Test Employee", "employee_code": "TEST-01"},
+        month=12,
+        year=2026,
+        earnings=[
+            {"name": name, "amount": amount, "mtd": amount}
+            for name, amount in (
+                ("Basic Salary", 100),
+                ("HRA", 50),
+                ("Special Allowance", 50),
+                ("Other Allowance", 25),
+                ("Transport Allowance", 25),
+            )
+        ],
+        deductions=[
+            {"name": name, "amount": amount, "mtd": amount}
+            for name, amount in (
+                ("Employee PF", 10),
+                ("Professional Tax", 5),
+                ("Employer PF", 5),
+                ("Absent", 5),
+            )
+        ],
+        days_present=20,
+        days_on_leave=0,
+        lop_days=0,
+        total_working_days=22,
+        total_paid_days=20,
+        gross_earnings=250,
+        total_deductions=25,
+        net_pay=225,
+    )
+
+    with pdfplumber.open(pdf) as document:
+        page = document.pages[0]
+        words = page.extract_words()
+        earnings_total = max(
+            (
+                word for word in words
+                if word["text"] == "EARNINGS" and word["x0"] < page.width / 2
+            ),
+            key=lambda word: word["top"],
+        )
+        deductions_total = max(
+            (
+                word for word in words
+                if word["text"] == "DEDUCTIONS" and word["x0"] > page.width / 2
+            ),
+            key=lambda word: word["top"],
+        )
+        deductions_title = next(
+            word for word in words
+            if word["text"] == "DEDUCTIONS" and word["x0"] > page.width / 2
+        )
+        assert abs(earnings_total["top"] - deductions_total["top"]) < 0.5
+        assert all(
+            component in (page.extract_text() or "")
+            for component in ("Basic Salary", "Transport Allowance", "Employee PF", "Absent")
+        )
+        deduction_grid_lines = [
+            line for line in page.lines
+            if line["x0"] > page.width / 2
+            and line["x1"] - line["x0"] > 150
+            and deductions_title["bottom"] <= line["top"] <= deductions_total["top"]
+        ]
+        assert len(deduction_grid_lines) == 6
+        assert all(line["linewidth"] >= 1.25 for line in deduction_grid_lines)
 
 
 def test_existing_generated_vkalpa_pdf_is_refreshed(tmp_path):
@@ -190,7 +305,7 @@ def test_existing_generated_vkalpa_pdf_is_refreshed(tmp_path):
                 pdf_path=old_pdf_key,
                 template_snapshot={
                     **default_company_template("Vkalpa Innovations"),
-                    "_reference_pdf_render_version": "net-pay-and-font-v2",
+                    "_reference_pdf_render_version": "reference-pdf-v7",
                     "_employer_pf_display_version": "percentage-v1",
                     "_pdf_renderer_version": "header-v2",
                 },
@@ -215,7 +330,7 @@ def test_existing_generated_vkalpa_pdf_is_refreshed(tmp_path):
             assert response.status_code == 200
             assert response.data.startswith(b"%PDF")
             assert refreshed.pdf_path != old_pdf_key
-            assert refreshed.template_snapshot.get("_reference_pdf_render_version") == "reference-pdf-v4"
+            assert refreshed.template_snapshot.get("_reference_pdf_render_version") == "reference-pdf-v10"
             assert refreshed.template_snapshot.get("_employer_pf_display_version") == "amount-and-percentage-v2"
             assert refreshed.template_snapshot.get("_pdf_renderer_version")
             with pdfplumber.open(io.BytesIO(response.data)) as document:
@@ -224,6 +339,7 @@ def test_existing_generated_vkalpa_pdf_is_refreshed(tmp_path):
                 assert len(page.images) == 1
                 assert "FOR THE MONTH OF DECEMBER" in text
                 assert "01 Dec 2026 - 31 Dec 2026" in text
+                assert "01-12-26 to 31-12-26" in text
         finally:
             db.session.remove()
             db.drop_all()

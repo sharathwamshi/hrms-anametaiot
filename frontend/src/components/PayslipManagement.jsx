@@ -7,6 +7,11 @@ import Loader from "./Loader";
 import PayslipDetailModal from "./PayslipDetailModal";
 import { numberToWordsInr } from "../utils/numberToWords";
 import { PAYROLL_COMPANIES, PAYROLL_COMPANY_LABELS } from "../config/companies";
+import {
+  formatPayslipComponentAmount,
+  getVisiblePayslipDeductions,
+  isPayslipDeductionVisible,
+} from "../utils/payslipDeductions";
 import SmartTable from "./SmartTable";
 
 const MONTHS = ["January", "February", "March", "April", "May", "June", "July", "August", "September", "October", "November", "December"];
@@ -31,7 +36,7 @@ const EMPLOYEE_FIELDS = [
 ];
 const inputStyle = { border: "1px solid var(--color-border)", borderRadius: 6, padding: "8px 10px", width: "100%" };
 const amount = (value) => Number(value || 0).toLocaleString("en-IN", { minimumFractionDigits: 2, maximumFractionDigits: 2 });
-const componentAmount = (value) => Number(value || 0) === 0 ? "-" : `₹${amount(value)}`;
+const componentAmount = formatPayslipComponentAmount;
 const emptyComponents = (labels) => labels.map((name) => ({ name, amount: 0 }));
 const isArrearsComponent = (component) => String(component.name || "").startsWith("Arrears - ");
 const COMPONENT_PERCENTAGE_ALIASES = {
@@ -100,6 +105,12 @@ function transportAllowanceSummary(payslip) {
   );
   if (!basic || !transport) return "";
   return `Basic Salary ${componentAmount(basic.amount)} · Transport Allowance ${Number(rate.percentage)}%: ${componentAmount(transport.amount)}`;
+}
+
+function visibleDeductionSummary(payslip) {
+  return getVisiblePayslipDeductions(payslip)
+    .map((item) => `${item.name}: ${componentAmount(item.amount)}`)
+    .join(" · ");
 }
 
 function emptyDraft(month, year) {
@@ -1467,6 +1478,7 @@ export default function PayslipManagement({
                     {visiblePayslips.map((person) => {
                       const payslip = person.payslip;
                       const status = payslip?.status || "pending";
+                      const deductionSummary = visibleDeductionSummary(payslip);
                       const canSelect = Boolean(payslip || (
                         company && employeeCategory && person.company_name === company
                         && person.employee_category === employeeCategory && person.has_structure
@@ -1504,7 +1516,12 @@ export default function PayslipManagement({
                                 <small className="payslip-component-rate">{transportAllowanceSummary(payslip)}</small>
                               )}
                             </td>
-                            <td>₹{amount(payslip?.total_deductions)}</td>
+                            <td>
+                              ₹{amount(payslip?.total_deductions)}
+                              {deductionSummary && (
+                                <small className="payslip-component-rate">{deductionSummary}</small>
+                              )}
+                            </td>
                             <td><strong>₹{amount(payslip?.net_pay)}</strong></td>
                           </> : <>
                             <td>{EMPLOYEE_CATEGORIES.find(([value]) => value === person.employee_category)?.[1] || "Not set"}</td>
@@ -1515,7 +1532,12 @@ export default function PayslipManagement({
                                 <small className="payslip-component-rate">{transportAllowanceSummary(payslip)}</small>
                               )}
                             </td>
-                            <td>₹{amount(payslip?.total_deductions ?? (person.monthly_gross - person.monthly_net))}</td>
+                            <td>
+                              ₹{amount(payslip?.total_deductions ?? (person.monthly_gross - person.monthly_net))}
+                              {deductionSummary && (
+                                <small className="payslip-component-rate">{deductionSummary}</small>
+                              )}
+                            </td>
                             <td><strong>₹{amount(payslip?.net_pay ?? person.monthly_net)}</strong></td>
                           </>}
                           <td>{payslip ? <Badge status={status} /> : person.is_contract ? <span className="chip purple" title="Contract users are paid from Contract Payroll (Payroll → Contract Payroll).">Contract Payroll</span> : <span className="chip orange">{person.has_structure ? "Pending" : "Salary setup needed"}</span>}</td>
@@ -1577,7 +1599,11 @@ export default function PayslipManagement({
                           ].map(([field, label]) => (
                             <div key={field}>
                               <h4>{label}</h4>
-                              {row[field].map((item, index) => (
+                              {row[field].map((item, index) => ({ item, index }))
+                                .filter(({ item }) => (
+                                  field !== "deductions" || isPayslipDeductionVisible(row, item)
+                                ))
+                                .map(({ item, index }) => (
                                 <div className="payslip-component-row" key={`${row.user_id}-${field}-${index}`}>
                                   <input aria-label={`${label} name`} value={item.name} onChange={(event) => updateBatchComponent(row.user_id, field, index, "name", event.target.value)} />
                                   <div className="payslip-component-amount">

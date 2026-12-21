@@ -7,6 +7,10 @@ import PayslipDetailModal from "./PayslipDetailModal";
 import PayslipManagement from "./PayslipManagement";
 import { PAYROLL_COMPANIES, PAYROLL_COMPANY_LABELS } from "../config/companies";
 import { partitionEmployeesByExistingPayslip } from "../utils/salaryStructure";
+import {
+  DEFAULT_DEDUCTION_VISIBILITY,
+  normalizeDeductionVisibility,
+} from "../utils/payslipDeductions";
 import SmartTable from "./SmartTable";
 
 const MONTHS = [
@@ -26,12 +30,12 @@ const EARNINGS_FIELDS = [
   { name: "Transport Allowance", field: "transport_pct", unit: "%" },
 ];
 const DEDUCTION_FIELDS = [
-  { name: "Employee PF", field: "employee_pf_rate_pct", unit: "%" },
-  { name: "Insurance", field: "insurance", unit: "₹" },
-  { name: "Professional Tax", field: "professional_tax_flat", unit: "₹" },
-  { name: "TDS", field: "tds_flat", unit: "₹" },
-  { name: "Employer PF", field: "employer_pf_rate_pct", unit: "%" },
-  { name: "Absent", field: "absent", unit: "₹" },
+  { name: "Employee PF", field: "employee_pf_rate_pct", unit: "%", visibilityKey: "employee_pf" },
+  { name: "Insurance", field: "insurance", unit: "₹", visibilityKey: "insurance" },
+  { name: "Professional Tax", field: "professional_tax_flat", unit: "₹", visibilityKey: "professional_tax" },
+  { name: "TDS", field: "tds_flat", unit: "₹", visibilityKey: "tds" },
+  { name: "Employer PF", field: "employer_pf_rate_pct", unit: "%", visibilityKey: "employer_pf" },
+  { name: "Absent", field: "absent", unit: "₹", visibilityKey: "absent" },
 ];
 const getTemplateArrears = (template) => {
   if (Object.keys(template?.arrears_by_employee || {}).length > 0) {
@@ -66,6 +70,7 @@ const EMPTY_FORM = {
   tds_flat: 0,
   insurance_months: [],
   insurance_amounts: {},
+  deduction_visibility: { ...DEFAULT_DEDUCTION_VISIBILITY },
   include_arrears: false,
   arrears_employee_ids: [],
   arrears_by_employee: {},
@@ -86,6 +91,7 @@ export default function SalaryStructuresWorkspace({
   const navigate = useNavigate();
   const now = new Date();
   const applyCandidatesRequestId = useRef(0);
+  const deductionMasterCheckbox = useRef(null);
   const publishingEmployeeIdsRef = useRef(new Set());
   const [activeSection, setActiveSection] = useState(
     PAYROLL_SECTIONS.some((section) => section.id === initialSection)
@@ -144,6 +150,13 @@ export default function SalaryStructuresWorkspace({
   const [managerLopNotice, setManagerLopNotice] = useState("");
   const [generationVersion, setGenerationVersion] = useState(0);
   const [arrearsEmployeeSearch, setArrearsEmployeeSearch] = useState("");
+  const deductionVisibility = normalizeDeductionVisibility(form.deduction_visibility);
+  const allDeductionsSelected = DEDUCTION_FIELDS.every(
+    (item) => deductionVisibility[item.visibilityKey],
+  );
+  const someDeductionsSelected = DEDUCTION_FIELDS.some(
+    (item) => deductionVisibility[item.visibilityKey],
+  );
 
   useEffect(() => {
     if (PAYROLL_SECTIONS.some((section) => section.id === initialSection)) {
@@ -156,6 +169,14 @@ export default function SalaryStructuresWorkspace({
       setSavedPayslipYear(Number(initialPayslipYear));
     }
   }, [initialSection, initialPayslipMonth, initialPayslipYear]);
+
+  useEffect(() => {
+    if (deductionMasterCheckbox.current) {
+      deductionMasterCheckbox.current.indeterminate = (
+        someDeductionsSelected && !allDeductionsSelected
+      );
+    }
+  }, [allDeductionsSelected, someDeductionsSelected]);
 
   useEffect(() => {
     let active = true;
@@ -210,6 +231,25 @@ export default function SalaryStructuresWorkspace({
 
   const updateForm = (field, value) => {
     setForm((current) => ({ ...current, [field]: value }));
+  };
+
+  const updateDeductionVisibility = (key, selected) => {
+    setForm((current) => ({
+      ...current,
+      deduction_visibility: {
+        ...normalizeDeductionVisibility(current.deduction_visibility),
+        [key]: selected,
+      },
+    }));
+  };
+
+  const updateAllDeductionVisibility = (selected) => {
+    setForm((current) => ({
+      ...current,
+      deduction_visibility: Object.fromEntries(
+        Object.keys(DEFAULT_DEDUCTION_VISIBILITY).map((key) => [key, selected]),
+      ),
+    }));
   };
 
   const updateTemplateCompany = (companyName) => {
@@ -283,6 +323,7 @@ export default function SalaryStructuresWorkspace({
       transport_pct: template.transport_pct ?? "",
       insurance_months: (template.insurance_months || []).map(Number),
       insurance_amounts: template.insurance_amounts || {},
+      deduction_visibility: normalizeDeductionVisibility(template.deduction_visibility),
       include_arrears: arrearsEmployeeIds.length > 0,
       arrears_employee_ids: arrearsEmployeeIds.map(Number),
       arrears_by_employee: arrearsByEmployee,
@@ -324,6 +365,7 @@ export default function SalaryStructuresWorkspace({
           ([key]) => form.insurance_months.includes(Number(key)),
         ),
       ),
+      deduction_visibility: normalizeDeductionVisibility(form.deduction_visibility),
       arrears_by_employee: form.include_arrears
         ? Object.fromEntries(form.arrears_employee_ids.map((employeeId) => {
           const arrears = form.arrears_by_employee[String(employeeId)];
@@ -373,6 +415,7 @@ export default function SalaryStructuresWorkspace({
           transport_pct: data.transport_pct ?? "",
           insurance_months: (data.insurance_months || []).map(Number),
           insurance_amounts: data.insurance_amounts || {},
+          deduction_visibility: normalizeDeductionVisibility(data.deduction_visibility),
           include_arrears: arrearsEmployeeIds.length > 0,
           arrears_employee_ids: arrearsEmployeeIds.map(Number),
           arrears_by_employee: arrearsByEmployee,
@@ -994,12 +1037,25 @@ export default function SalaryStructuresWorkspace({
 
                 <section className="salary-structure-section">
                   <h3>Deductions</h3>
-                  <SmartTable className="data-table salary-structure-table" plain exportable={false}>
+                  <SmartTable className="data-table salary-structure-table salary-structure-deductions-table" plain exportable={false}>
                     <thead><tr><th>Component</th><th>Input</th><th>MTD</th><th>YTD</th></tr></thead>
                     <tbody>
                       {DEDUCTION_FIELDS.map((item) => (
                         <tr key={item.field}>
-                          <td>{item.name}</td>
+                          <td>
+                            <label className="salary-deduction-component-option">
+                              <span>{item.name}</span>
+                              <input
+                                type="checkbox"
+                                aria-label={`Show ${item.name} in payslips`}
+                                checked={deductionVisibility[item.visibilityKey]}
+                                onChange={(event) => updateDeductionVisibility(
+                                  item.visibilityKey,
+                                  event.target.checked,
+                                )}
+                              />
+                            </label>
+                          </td>
                           <td>
                             {item.field === "insurance" ? (
                               <div className="salary-structure-insurance-input">
@@ -1068,6 +1124,16 @@ export default function SalaryStructuresWorkspace({
                       ))}
                     </tbody>
                   </SmartTable>
+                  <label className="salary-deduction-select-all">
+                    <input
+                      ref={deductionMasterCheckbox}
+                      type="checkbox"
+                      aria-label="Select All Deductions"
+                      checked={allDeductionsSelected}
+                      onChange={(event) => updateAllDeductionVisibility(event.target.checked)}
+                    />
+                    <span>Select All Deductions</span>
+                  </label>
                 </section>
               </div>
 
