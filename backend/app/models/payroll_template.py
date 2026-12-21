@@ -3,6 +3,27 @@ from app.extensions import db
 from sqlalchemy import JSON
 
 
+DEFAULT_DEDUCTION_VISIBILITY = {
+    "employee_pf": True,
+    "insurance": True,
+    "professional_tax": True,
+    "tds": True,
+    "employer_pf": True,
+    "absent": True,
+}
+
+
+def normalize_deduction_visibility(value):
+    if not isinstance(value, dict):
+        return dict(DEFAULT_DEDUCTION_VISIBILITY)
+    return {
+        key: value.get(key, default)
+        if isinstance(value.get(key, default), bool)
+        else default
+        for key, default in DEFAULT_DEDUCTION_VISIBILITY.items()
+    }
+
+
 class SalaryTemplate(db.Model):
     """A reusable salary structure template — Finance defines the % split
     once (e.g. 'Standard Employee', 'Senior Manager') and applies it to any
@@ -36,6 +57,11 @@ class SalaryTemplate(db.Model):
     tds_flat = db.Column(db.Float, nullable=False, default=0)
     insurance_months = db.Column(JSON, nullable=False, default=list)
     insurance_amounts = db.Column(JSON, nullable=False, default=dict)
+    deduction_visibility = db.Column(
+        JSON,
+        nullable=True,
+        default=lambda: dict(DEFAULT_DEDUCTION_VISIBILITY),
+    )
     arrears_by_employee = db.Column(JSON, nullable=True, default=dict)
     arrears_employee_id = db.Column(db.Integer, db.ForeignKey("users.id"), nullable=True)
     arrears_description = db.Column(db.String(150), nullable=True)
@@ -78,6 +104,7 @@ class SalaryTemplate(db.Model):
             "tds_flat": self.tds_flat,
             "insurance_months": self.insurance_months or [],
             "insurance_amounts": self.insurance_amounts or {},
+            "deduction_visibility": normalize_deduction_visibility(self.deduction_visibility),
             "arrears_by_employee": arrears_by_employee,
             "arrears_employee_id": self.arrears_employee_id,
             "arrears_description": self.arrears_description,

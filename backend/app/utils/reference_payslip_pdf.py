@@ -141,115 +141,148 @@ def _draw_logo(c, template, x, y, width, height):
 
 def _component_table(
     c, x, top, width, title, entries, total, primary, accent, *,
-    variant="plain", max_height=235, salary_component_percentages=None,
+    variant="plain", max_height=235, row_count=None, salary_component_percentages=None,
 ):
-    entries = entries or []
-    header_height, total_height = 26, 22
-    row_height = min(23, max(13, (max_height - header_height - total_height) / max(1, len(entries))))
-    label_width = width * 0.40
-    value_width = (width - label_width) / 2
-    bottom = top - header_height - row_height * len(entries) - total_height
+    entries = list(entries or [])
+    title_height, column_header_height, total_height = 24, 20, 26
+    row_count = max(len(entries), row_count or 0)
+    row_height = min(
+        26,
+        max(
+            17,
+            (max_height - title_height - column_header_height - total_height)
+            / max(1, row_count),
+        ),
+    )
+    label_width = width * 0.64
+    value_width = width - label_width
+    title_color = primary if title == "EARNINGS" else accent
+    column_top = top - title_height
+    data_top = column_top - column_header_height
+    bottom = data_top - row_height * row_count - total_height
+    body_rows_bottom = data_top - row_height * len(entries)
+    total_top = bottom + total_height
+    grid_color = (
+        colors.HexColor("#AAB7C5") if variant == "vkalpa"
+        else colors.HexColor("#AEB6C2")
+    )
 
     if variant == "vkalpa":
-        c.setFillColor(colors.HexColor("#EAF3FC") if title == "EARNINGS" else colors.HexColor("#FFF0EE"))
-        c.setStrokeColor(colors.HexColor("#CADBED"))
-        c.roundRect(x, bottom, width, top - bottom, 7, fill=1, stroke=1)
-        c.setFillColor(primary if title == "EARNINGS" else colors.HexColor("#A52B2B"))
+        title_fill = (
+            colors.HexColor("#EAF3FC") if title == "EARNINGS"
+            else colors.HexColor("#FFF0EE")
+        )
+        title_text = primary if title == "EARNINGS" else colors.HexColor("#A52B2B")
+        c.setFillColor(title_fill)
+        c.rect(x + 1, column_top, width - 2, title_height, fill=1, stroke=0)
+        c.setFillColor(title_fill)
+        c.rect(x + 1, data_top, width - 2, column_header_height, fill=1, stroke=0)
+        c.setFillColor(title_text)
         c.setFont(FONT_BOLD, 10)
         c.drawString(x + 10, top - 17, title)
-        c.setFont(FONT_BOLD, 7)
-        c.drawRightString(x + label_width + value_width - 5, top - 17, "Current")
-        c.drawRightString(x + width - 8, top - 17, "MTD")
     else:
-        c.setFillColor(primary if title == "EARNINGS" else accent)
-        c.rect(x, top - header_height, width, header_height, fill=1, stroke=0)
+        c.setFillColor(title_color)
+        c.rect(x, column_top, width, title_height, fill=1, stroke=0)
         c.setFillColor(colors.white)
         c.setFont(FONT_BOLD, 10)
         c.drawString(x + 9, top - 17, title)
-        c.setFont(FONT_BOLD, 7)
-        c.drawRightString(x + label_width + value_width - 5, top - 17, "Current")
-        c.drawRightString(x + width - 8, top - 17, "MTD")
-        c.setStrokeColor(primary)
-        c.setLineWidth(0.65)
-        c.rect(x, bottom, width, top - bottom, fill=0, stroke=1)
+        c.setFillColor(colors.HexColor("#F3F6F8"))
+        c.rect(x + 1, data_top, width - 2, column_header_height, fill=1, stroke=0)
 
-    y = top - header_height
+    column_text_color = (
+        (primary if title == "EARNINGS" else colors.HexColor("#A52B2B"))
+        if variant == "vkalpa" else colors.HexColor("#334155")
+    )
+    c.setFillColor(column_text_color)
+    c.setFont(FONT_BOLD, 9)
+    c.drawCentredString(x + label_width / 2, data_top + 6, "Component")
+    c.drawCentredString(
+        x + label_width + value_width / 2,
+        data_top + 6,
+        "Amount",
+    )
+    c.setStrokeColor(grid_color)
+    c.setLineWidth(1.25)
+    c.line(x + 1, data_top, x + width - 1, data_top)
+
+    y = data_top
     for item in entries:
         row_bottom = y - row_height
-        if variant == "vkalpa":
-            c.setFillColor(colors.white)
-            c.rect(x + 1, row_bottom, width - 2, row_height, fill=1, stroke=0)
-            c.setStrokeColor(colors.HexColor("#D4DFE9"))
-            c.setLineWidth(0.4)
-            c.line(x + 1, row_bottom, x + width - 1, row_bottom)
-        else:
-            c.setFillColor(colors.white)
-            c.rect(x + 1, row_bottom, width - 2, row_height, fill=1, stroke=0)
-            c.setStrokeColor(colors.HexColor("#D0D0D0"))
-            c.setLineWidth(0.45)
-            if variant == "acknowledger":
-                c.setDash(2, 2)
-            c.line(x + 1, row_bottom, x + width - 1, row_bottom)
-            c.setDash()
-            c.line(x + label_width, row_bottom, x + label_width, y)
+        c.setFillColor(colors.white)
+        c.rect(x + 1, row_bottom, width - 2, row_height, fill=1, stroke=0)
+        c.setStrokeColor(grid_color)
+        c.setLineWidth(1.25)
+        c.line(x + 1, row_bottom, x + width - 1, row_bottom)
 
-        text_y = row_bottom + (row_height - 8) / 2 + 1
-        c.setFillColor(colors.HexColor("#1F2937"))
-        label_font = FONT_BOLD if variant != "vkalpa" else FONT_REGULAR
-        is_employer_pf = (
-            title == "DEDUCTIONS"
-            and str(item.get("name") or "").strip().casefold() in {"employer pf", "employer provident fund"}
-        )
-        is_transport_allowance = (
-            title == "EARNINGS"
-            and str(item.get("name") or "").strip().casefold() in {"transport", "transport allowance"}
-        )
-        employer_pf_rate = (salary_component_percentages or {}).get("employer pf")
-        transport_rate = (salary_component_percentages or {}).get("transport allowance")
-        label = item.get("name")
-        show_employer_pf_rate = (
-            is_employer_pf
-            and employer_pf_rate
-            and employer_pf_rate.get("percentage") is not None
-        )
-        if show_employer_pf_rate:
-            rate = float(employer_pf_rate["percentage"])
-        show_transport_rate = (
-            is_transport_allowance
-            and transport_rate
-            and transport_rate.get("percentage") is not None
-        )
-        if show_transport_rate:
-            transport_percentage = float(transport_rate["percentage"])
-        _draw_wrapped(
-            c,
-            label,
-            x + 8,
-            text_y + 7,
-            label_width - 16,
-            font=label_font,
-            size=6.5,
-            leading=7,
-            max_lines=3,
-        )
-        if show_employer_pf_rate:
+        if item is not None:
             c.setFillColor(colors.HexColor("#1F2937"))
-            c.setFont(FONT_REGULAR, 5.5)
-            c.drawString(x + 8, text_y, f"{rate:g}% of Basic")
-        if show_transport_rate:
-            c.setFillColor(colors.HexColor("#1F2937"))
-            c.setFont(FONT_REGULAR, 5.5)
-            c.drawString(x + 8, text_y, f"{transport_percentage:g}% of Basic Salary")
-        c.setFont(FONT_REGULAR, 7)
-        _draw_amount(
-            c, x + label_width + value_width - 5, text_y, item.get("amount"),
-            size=6.5, zero_as_dash=True,
-        )
-        _draw_amount(
-            c, x + width - 8, text_y, item.get("mtd"),
-            size=6.5, zero_as_dash=True,
-        )
+            label_font = FONT_BOLD
+            label = item.get("name")
+            component_rate = (salary_component_percentages or {}).get(
+                str(label or "").strip().casefold(),
+            )
+            rate_percentage = (
+                component_rate.get("percentage")
+                if isinstance(component_rate, dict)
+                else None
+            )
+            rate_basis = (
+                component_rate.get("basis")
+                if isinstance(component_rate, dict)
+                else None
+            )
+            show_component_rate = rate_percentage is not None
+            label_size = 9
+            label_leading = 10
+            label_lines = _wrap(label, label_width - 16, label_font, label_size)
+            if show_component_rate:
+                label_lines = label_lines[:1]
+                label_y = row_bottom + row_height - label_size - 3
+            else:
+                label_lines = label_lines[:2]
+                label_y = (
+                    row_bottom
+                    + (row_height + (len(label_lines) - 1) * label_leading - label_size) / 2
+                )
+            if len(_wrap(label, label_width - 16, label_font, label_size)) > 2 and label_lines:
+                last_line = label_lines[-1]
+                while last_line and stringWidth(
+                    f"{last_line}...",
+                    label_font,
+                    label_size,
+                ) > label_width - 16:
+                    last_line = last_line[:-1]
+                label_lines[-1] = f"{last_line.rstrip()}..."
+            c.setFont(label_font, label_size)
+            for line_index, line in enumerate(label_lines):
+                c.drawString(x + 8, label_y - line_index * label_leading, line)
+            if show_component_rate:
+                c.setFillColor(colors.HexColor("#1F2937"))
+                c.setFont(FONT_REGULAR, 7.5)
+                rate_text = (
+                    f"{float(rate_percentage):g}% of {rate_basis}"
+                    if rate_basis
+                    else f"{float(rate_percentage):g}%"
+                )
+                c.drawString(x + 8, row_bottom + 3, rate_text)
+            c.setFont(FONT_REGULAR, 9)
+            _draw_amount(
+                c,
+                x + width - 8,
+                row_bottom + (row_height - 9) / 2,
+                item.get("amount"),
+                size=9,
+                zero_as_dash=True,
+            )
         y = row_bottom
+
+    spacer_height = body_rows_bottom - total_top
+    if spacer_height > 0:
+        c.setFillColor(colors.white)
+        c.rect(x + 1, total_top, width - 2, spacer_height, fill=1, stroke=0)
+        c.setStrokeColor(grid_color)
+        c.setLineWidth(1.25)
+        c.line(x + 1, total_top, x + width - 1, total_top)
 
     c.setFillColor(colors.HexColor("#E8F0F5") if variant == "acknowledger" else (
         colors.HexColor("#E7F5E9") if variant == "vkalpa" and title == "EARNINGS" else (
@@ -260,13 +293,31 @@ def _component_table(
     c.setFillColor(primary if title == "EARNINGS" else (
         colors.HexColor("#A52B2B") if variant == "vkalpa" else accent
     ))
-    c.setFont(FONT_BOLD, 8.5)
-    c.drawString(x + 8, bottom + 8, "TOTAL EARNINGS" if title == "EARNINGS" else "TOTAL DEDUCTIONS")
-    _draw_amount(c, x + width - 8, bottom + 8, total, size=8.5, color=primary if title == "EARNINGS" else accent)
+    c.setFont(FONT_BOLD, 10)
+    c.drawString(
+        x + 8,
+        bottom + 8,
+        "TOTAL EARNINGS" if title == "EARNINGS" else "TOTAL DEDUCTIONS",
+    )
+    _draw_amount(c, x + width - 8, bottom + 8, total, size=10, color=primary if title == "EARNINGS" else accent)
+
+    c.setStrokeColor(grid_color)
+    c.setLineWidth(0.65)
+    boundary = x + label_width
+    c.line(boundary, bottom, boundary, total_top)
+    c.line(boundary, body_rows_bottom, boundary, column_top)
+    c.setStrokeColor(
+        colors.HexColor("#CADBED") if variant == "vkalpa" else primary
+    )
+    c.setLineWidth(1.5)
+    if variant == "vkalpa":
+        c.roundRect(x, bottom, width, top - bottom, 7, fill=0, stroke=1)
+    else:
+        c.rect(x, bottom, width, top - bottom, fill=0, stroke=1)
     return bottom
 
 
-def _employee_details(employee, working, paid, days_on_leave, lop, variant, month, year):
+def _employee_details(employee, working, paid, lop, month, year):
     left = [
         ("Employee Name", employee.get("full_name")),
         ("Employee ID", employee.get("employee_code")),
@@ -278,26 +329,27 @@ def _employee_details(employee, working, paid, days_on_leave, lop, variant, mont
         ("PAN", employee.get("pan")),
     ]
     last_day = calendar.monthrange(year, month)[1]
+    payroll_cycle = (
+        f"01-{month:02d}-{year % 100:02d} to "
+        f"{last_day:02d}-{month:02d}-{year % 100:02d}"
+    )
     right = [
         ("Total Working Days", working),
-        ("From Date", f"{year:04d}-{month:02d}-01"),
-        ("To Date", f"{year:04d}-{month:02d}-{last_day:02d}"),
-        ("Total Leaves", days_on_leave),
+        ("Payroll Cycle", payroll_cycle),
         ("LOP", lop),
         ("Total Paid Days", paid),
         ("PF Number", employee.get("pf_number")),
         ("UAN", employee.get("uan_number") or employee.get("uan")),
         ("Bank Name", employee.get("bank_name")),
         ("A/C Number", employee.get("bank_account_number")),
-        ("Pay Mode", employee.get("pay_mode")),
     ]
     return left, right
 
 
-def _draw_details(c, employee, working, paid, days_on_leave, lop, primary, variant, month, year, top=640):
+def _draw_details(c, employee, working, paid, lop, primary, variant, month, year, top=640):
     x, width = 20, PAGE_WIDTH - 40
     left, right = _employee_details(
-        employee, working, paid, days_on_leave, lop, variant, month, year,
+        employee, working, paid, lop, month, year,
     )
     rows = max(len(left), len(right), 9)
     row_height = 12
@@ -360,11 +412,11 @@ def _draw_ana_header(c, template, month, year):
     c.drawPath(p, fill=1, stroke=0)
     c.setFillColor(colors.white)
     c.setFont(FONT_BOLD, 26)
-    c.drawString(377, PAGE_HEIGHT - 55, "PAYSLIP")
+    c.drawString(392, PAGE_HEIGHT - 55, "PAYSLIP")
     c.setFont(FONT_BOLD, 12)
-    c.drawString(377, PAGE_HEIGHT - 87, "For the Month of")
+    c.drawString(392, PAGE_HEIGHT - 87, "For the Month of")
     c.setFillColor(accent)
-    c.drawString(377, PAGE_HEIGHT - 111, f"{MONTHS[month]} {year}")
+    c.drawString(392, PAGE_HEIGHT - 111, f"{MONTHS[month]} {year}")
     return primary, accent
 
 
@@ -459,7 +511,7 @@ def generate_reference_payslip_pdf(
         raise ValueError(f"Unknown payslip layout: {layout}")
 
     details_bottom = _draw_details(
-        c, employee_info, total_working_days, total_paid_days, days_on_leave, lop_days,
+        c, employee_info, total_working_days, total_paid_days, lop_days,
         primary, variant, month, year, top=details_top,
     )
     tables_top = min(tables_top, details_bottom - 15)
@@ -468,14 +520,17 @@ def generate_reference_payslip_pdf(
     c.drawString(20, tables_top + 6, "SALARY STRUCTURE")
     gap = 18
     table_width = (PAGE_WIDTH - 40 - gap) / 2
+    component_row_count = max(len(earnings or []), len(deductions or []))
     earnings_bottom = _component_table(
         c, 20, tables_top, table_width, "EARNINGS", earnings, gross_earnings,
         primary, accent, variant=variant,
+        row_count=component_row_count,
         salary_component_percentages=(employee_info or {}).get("salary_component_percentages"),
     )
     deductions_bottom = _component_table(
         c, 20 + table_width + gap, tables_top, table_width, "DEDUCTIONS", deductions, total_deductions,
         primary, accent, variant=variant,
+        row_count=component_row_count,
         salary_component_percentages=(employee_info or {}).get("salary_component_percentages"),
     )
     table_bottom = min(earnings_bottom, deductions_bottom)

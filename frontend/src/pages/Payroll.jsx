@@ -12,12 +12,19 @@ import { CONTRACT_PAYROLL_ROLES, PAYROLL_MANAGEMENT_ROLES, ROLES, ROLE_LABELS } 
 import { PAYROLL_COMPANY_LABELS } from "../config/companies";
 import SmartTable from "../components/SmartTable";
 import ContractPayroll from "../components/ContractPayroll";
+import {
+  formatPayslipComponentAmount,
+  getVisiblePayslipDeductions,
+} from "../utils/payslipDeductions";
 
 const PAYROLL_ADMIN_ROLES = PAYROLL_MANAGEMENT_ROLES;
 const SALARY_STRUCTURE_ROLES = PAYROLL_MANAGEMENT_ROLES;
 const CTC_MANAGEMENT_ROLES = [ROLES.MANAGER, ROLES.FINANCE_ACCOUNTS, ROLES.OPERATIONS, ROLES.SUPER_ADMIN];
 const MONTH_NAMES = ["Jan","Feb","Mar","Apr","May","Jun","Jul","Aug","Sep","Oct","Nov","Dec"];
 const inputStyle = { border: "1px solid var(--color-border)", borderRadius: 6, padding: "8px 10px" };
+const deductionSummary = (payslip) => getVisiblePayslipDeductions(payslip)
+  .map((item) => `${item.name}: ${formatPayslipComponentAmount(item.amount)}`)
+  .join(" · ");
 
 const EMPTY_TEMPLATE = {
   name: "", description: "",
@@ -262,7 +269,12 @@ export default function Payroll() {
                           <td>{payslip.days_present}</td>
                           <td>{payslip.lop_days}</td>
                           <td>₹{Number(payslip.gross_earnings || 0).toLocaleString("en-IN")}</td>
-                          <td>₹{Number(payslip.total_deductions || 0).toLocaleString("en-IN")}</td>
+                          <td>
+                            ₹{Number(payslip.total_deductions || 0).toLocaleString("en-IN")}
+                            {deductionSummary(payslip) && (
+                              <small className="payslip-component-rate">{deductionSummary(payslip)}</small>
+                            )}
+                          </td>
                           <td><strong>₹{Number(payslip.net_pay || 0).toLocaleString("en-IN")}</strong></td>
                           <td><Badge status={payslip.status} /></td>
                           <td>
@@ -320,7 +332,12 @@ export default function Payroll() {
                         <td>{p.days_present}</td>
                         <td>{p.lop_days}</td>
                         <td>₹{Number(p.gross_earnings || 0).toLocaleString("en-IN")}</td>
-                        <td>₹{Number(p.total_deductions || 0).toLocaleString("en-IN")}</td>
+                        <td>
+                          ₹{Number(p.total_deductions || 0).toLocaleString("en-IN")}
+                          {deductionSummary(p) && (
+                            <small className="payslip-component-rate">{deductionSummary(p)}</small>
+                          )}
+                        </td>
                         <td><strong>₹{Number(p.net_pay || 0).toLocaleString("en-IN")}</strong></td>
                         <td><Badge status={p.status} /></td>
                         <td>

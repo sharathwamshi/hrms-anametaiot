@@ -166,12 +166,15 @@ with app.app_context():
         pdf_text = document.pages[0].extract_text()
         check("generated PDF is A4 and includes company and amount words", abs(document.pages[0].width - 595.28) < 1 and "Acknowledger First Pvt Ltd" in pdf_text and "One Thousand Three Hundred Seventy Five Rupees" in pdf_text)
         check(
-            "payslip shows pay-period dates after working days",
+            "payslip shows a combined payroll cycle and relevant payroll details",
             "Total Working Days" in pdf_text
-            and "From Date" in pdf_text
-            and "2026-06-01" in pdf_text
-            and "To Date" in pdf_text
-            and "2026-06-30" in pdf_text,
+            and "Payroll Cycle" in pdf_text
+            and "01-06-26 to 30-06-26" in pdf_text
+            and "Total Paid Days" in pdf_text
+            and "From Date" not in pdf_text
+            and "To Date" not in pdf_text
+            and "Total Leaves" not in pdf_text
+            and "Pay Mode" not in pdf_text,
         )
 
     os.remove(private_pdf)

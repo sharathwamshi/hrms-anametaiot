@@ -3094,6 +3094,23 @@ table.data-table {
 .salary-structure-table th:nth-child(2) { width: 32%; }
 .salary-structure-table th:nth-child(3),
 .salary-structure-table th:nth-child(4) { width: 21%; text-align: right; }
+.salary-structure-table.salary-structure-deductions-table th:first-child { width: 34%; }
+.salary-structure-table.salary-structure-deductions-table th:nth-child(2) { width: 26%; }
+.salary-structure-table.salary-structure-deductions-table th:nth-child(3),
+.salary-structure-table.salary-structure-deductions-table th:nth-child(4) { width: 20%; }
+.salary-deduction-component-option,
+.salary-deduction-select-all { display: flex; align-items: center; gap: 8px; min-width: 0; }
+.salary-deduction-component-option { justify-content: space-between; }
+.salary-deduction-component-option span { overflow-wrap: anywhere; }
+.salary-deduction-component-option input,
+.salary-deduction-select-all input {
+  width: 16px;
+  height: 16px;
+  flex: 0 0 16px;
+  margin: 0;
+  accent-color: var(--color-brand-orange, #ff7a00);
+}
+.salary-deduction-select-all { margin-top: 12px; font-size: 13px; font-weight: 600; }
 .salary-structure-input-cell { min-width: 0; }
 .salary-structure-input-control { display: flex; align-items: center; gap: 5px; min-width: 0; }
 .salary-structure-input-control input { width: 100%; min-width: 0; max-width: 100%; padding: 6px; }
