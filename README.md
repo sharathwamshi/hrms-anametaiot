@@ -585,9 +585,9 @@ parsing, real invoice generation, tested against actual sample agreements and in
   payslip previews, downloads, and exports without changing the calculated deductions or totals.
 - **Company-specific payslip PDFs** — Ana Meta IoT, Acknowledger First Pvt Ltd, and Vkalpa
   Innovations have separate branded A4 layouts with itemized earnings and deductions,
-  dynamic Component and Amount columns, a combined Payroll Cycle field, aligned totals,
-  net-pay totals, and amount in words. Generated and uploaded files are stored privately and
-  downloaded through an authenticated endpoint.
+  dynamic Component and Amount columns without percentage descriptions, a combined Payroll
+  Cycle field, aligned totals, net-pay totals, and amount in words. Generated and uploaded
+  files are stored privately and downloaded through an authenticated endpoint.
 
 ### The recruiting-for-vendors model
 

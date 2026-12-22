@@ -39,17 +39,6 @@ const amount = (value) => Number(value || 0).toLocaleString("en-IN", { minimumFr
 const componentAmount = formatPayslipComponentAmount;
 const emptyComponents = (labels) => labels.map((name) => ({ name, amount: 0 }));
 const isArrearsComponent = (component) => String(component.name || "").startsWith("Arrears - ");
-const COMPONENT_PERCENTAGE_ALIASES = {
-  "basic pay": "basic salary",
-  "house rent allowance": "hra",
-  "other earnings": "other allowance",
-  transport: "transport allowance",
-  "employee provident fund": "employee pf",
-  "provident fund": "employee pf",
-  "provident fund (pf)": "employee pf",
-  pf: "employee pf",
-  "employer provident fund": "employer pf",
-};
 const COMPONENT_YTD_ALIASES = {
   "basic pay": "basic salary",
   hra: "hra",
@@ -66,12 +55,8 @@ const COMPONENT_YTD_ALIASES = {
   "income tax (tds)": "tds",
 };
 
-function componentPercentage(employeeInfo, componentName) {
-  const componentKey = String(componentName || "").trim().toLowerCase().replace(/\s+/g, " ");
-  const key = COMPONENT_PERCENTAGE_ALIASES[componentKey] || componentKey;
-  const rate = employeeInfo?.salary_component_percentages?.[key];
-  if (!rate || rate.percentage == null) return null;
-  return `${Number(rate.percentage)}% of ${rate.basis}`;
+function hasTransportAllowanceRate(employeeInfo) {
+  return employeeInfo?.salary_component_percentages?.["transport allowance"]?.percentage != null;
 }
 
 function canonicalComponentName(name) {
@@ -104,7 +89,7 @@ function transportAllowanceSummary(payslip) {
     (item) => canonicalComponentName(item.name) === "transport allowance",
   );
   if (!basic || !transport) return "";
-  return `Basic Salary ${componentAmount(basic.amount)} · Transport Allowance ${Number(rate.percentage)}%: ${componentAmount(transport.amount)}`;
+  return `Basic Salary ${componentAmount(basic.amount)} · Transport Allowance ${componentAmount(transport.amount)}`;
 }
 
 function visibleDeductionSummary(payslip) {
@@ -1114,12 +1099,9 @@ export default function PayslipManagement({
                         .map(({ item, index }) => {
                           const isAbsentDeduction = field === "deductions"
                             && item.name.trim().toLowerCase() === "absent";
-                          const rateDescription = componentPercentage(draft.employee_info, item.name);
                           const isCalculatedTransport = field === "earnings"
                             && canonicalComponentName(item.name) === "transport allowance"
-                            && Boolean(rateDescription);
-                          const isEmployerPf = field === "deductions"
-                            && item.name.trim().toLowerCase() === "employer pf";
+                            && hasTransportAllowanceRate(draft.employee_info);
                           const ytdBase = draft?.ytd_component_totals?.[field]?.[
                             canonicalComponentName(item.name)
                           ] || 0;
@@ -1143,11 +1125,6 @@ export default function PayslipManagement({
                                   readOnly={isAbsentDeduction || isCalculatedTransport}
                                   onChange={(event) => setComponent(field, index, "amount", event.target.value)}
                                 />
-                                {rateDescription && (
-                                  <small className="payslip-component-rate">
-                                    {isEmployerPf ? rateDescription : `Configured rate: ${rateDescription}`}
-                                  </small>
-                                )}
                               </div>
                               <div className="payslip-component-ytd">
                                 {hasYtdTotals ? componentAmount(ytdAmount) : "—"}
@@ -1615,15 +1592,9 @@ export default function PayslipManagement({
                                       value={item.amount}
                                       readOnly={field === "earnings"
                                         && canonicalComponentName(item.name) === "transport allowance"
-                                        && Boolean(componentPercentage(row.employee_info, item.name))}
+                                        && hasTransportAllowanceRate(row.employee_info)}
                                       onChange={(event) => updateBatchComponent(row.user_id, field, index, "amount", event.target.value)}
                                     />
-                                    {(
-                                      (field === "deductions" && item.name.trim().toLowerCase() === "employer pf")
-                                      || (field === "earnings" && canonicalComponentName(item.name) === "transport allowance")
-                                    ) && componentPercentage(row.employee_info, item.name) && (
-                                      <small className="payslip-component-rate">{componentPercentage(row.employee_info, item.name)}</small>
-                                    )}
                                   </div>
                                 </div>
                               ))}

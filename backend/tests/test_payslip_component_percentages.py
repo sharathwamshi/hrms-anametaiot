@@ -185,10 +185,11 @@ def test_payslip_edit_data_includes_configured_component_percentages():
             with pdfplumber.open(pdf) as document:
                 text = " ".join((document.pages[0].extract_text() or "").split())
             assert "Employer PF" in text
-            assert "10%" in text and "of Basic" in text
             assert "3,666.67" in text
             assert "Transport Allowance" in text
-            assert "10% of Basic Salary" in text
+            assert "10%" not in text
+            assert "of Basic" not in text
+            assert "monthly CTC" not in text
         finally:
             db.session.remove()
             db.drop_all()
