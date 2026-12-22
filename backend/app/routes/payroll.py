@@ -51,7 +51,7 @@ PUBLISHED_STATUSES = {"published", "updated", "paid"}
 VKALPA_PDF_RENDER_VERSION = "header-v2"
 EMPLOYER_PF_PDF_DISPLAY_VERSION = "amount-and-percentage-v2"
 TRANSPORT_ALLOWANCE_PDF_DISPLAY_VERSION = "percentage-v1"
-REFERENCE_PDF_RENDER_VERSION = "reference-pdf-v10"
+REFERENCE_PDF_RENDER_VERSION = "reference-pdf-v11"
 EMPLOYEE_INFO_FIELDS = (
     "designation", "department", "date_of_joining", "pan", "pf_number",
     "uan_number", "bank_name", "bank_account_name", "bank_account_number",

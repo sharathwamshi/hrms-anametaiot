@@ -24,6 +24,11 @@ def test_all_company_layouts_use_shared_font_and_ana_meta_net_pay_layout():
                 "employment_type": "Full Time",
                 "annual_ctc": 600000,
                 "bank_account_name": "Confidential Holder",
+                "salary_component_percentages": {
+                    "basic salary": {"percentage": 50, "basis": "monthly CTC"},
+                    "custom quarterly incentive": {"percentage": 10, "basis": "monthly CTC"},
+                    "employer pf": {"percentage": 0, "basis": "Basic Salary"},
+                },
             },
             month=11,
             year=2026,
@@ -75,6 +80,9 @@ def test_all_company_layouts_use_shared_font_and_ana_meta_net_pay_layout():
             assert "Current" not in text
             assert "MTD" not in text
             assert "Custom Quarterly Incentive" in text
+            assert "%" not in text
+            assert "monthly CTC" not in text
+            assert "of Basic Salary" not in text
             assert "Payroll Cycle" in text
             assert "01-11-26 to 30-11-26" in text
             assert "From Date" not in text
@@ -305,7 +313,7 @@ def test_existing_generated_vkalpa_pdf_is_refreshed(tmp_path):
                 pdf_path=old_pdf_key,
                 template_snapshot={
                     **default_company_template("Vkalpa Innovations"),
-                    "_reference_pdf_render_version": "reference-pdf-v7",
+                    "_reference_pdf_render_version": "reference-pdf-v10",
                     "_employer_pf_display_version": "percentage-v1",
                     "_pdf_renderer_version": "header-v2",
                 },
@@ -330,7 +338,7 @@ def test_existing_generated_vkalpa_pdf_is_refreshed(tmp_path):
             assert response.status_code == 200
             assert response.data.startswith(b"%PDF")
             assert refreshed.pdf_path != old_pdf_key
-            assert refreshed.template_snapshot.get("_reference_pdf_render_version") == "reference-pdf-v10"
+            assert refreshed.template_snapshot.get("_reference_pdf_render_version") == "reference-pdf-v11"
             assert refreshed.template_snapshot.get("_employer_pf_display_version") == "amount-and-percentage-v2"
             assert refreshed.template_snapshot.get("_pdf_renderer_version")
             with pdfplumber.open(io.BytesIO(response.data)) as document:

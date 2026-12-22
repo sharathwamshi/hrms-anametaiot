@@ -141,7 +141,7 @@ def _draw_logo(c, template, x, y, width, height):
 
 def _component_table(
     c, x, top, width, title, entries, total, primary, accent, *,
-    variant="plain", max_height=235, row_count=None, salary_component_percentages=None,
+    variant="plain", max_height=235, row_count=None,
 ):
     entries = list(entries or [])
     title_height, column_header_height, total_height = 24, 20, 26
@@ -218,33 +218,15 @@ def _component_table(
             c.setFillColor(colors.HexColor("#1F2937"))
             label_font = FONT_BOLD
             label = item.get("name")
-            component_rate = (salary_component_percentages or {}).get(
-                str(label or "").strip().casefold(),
-            )
-            rate_percentage = (
-                component_rate.get("percentage")
-                if isinstance(component_rate, dict)
-                else None
-            )
-            rate_basis = (
-                component_rate.get("basis")
-                if isinstance(component_rate, dict)
-                else None
-            )
-            show_component_rate = rate_percentage is not None
             label_size = 9
             label_leading = 10
-            label_lines = _wrap(label, label_width - 16, label_font, label_size)
-            if show_component_rate:
-                label_lines = label_lines[:1]
-                label_y = row_bottom + row_height - label_size - 3
-            else:
-                label_lines = label_lines[:2]
-                label_y = (
-                    row_bottom
-                    + (row_height + (len(label_lines) - 1) * label_leading - label_size) / 2
-                )
-            if len(_wrap(label, label_width - 16, label_font, label_size)) > 2 and label_lines:
+            wrapped_label_lines = _wrap(label, label_width - 16, label_font, label_size)
+            label_lines = wrapped_label_lines[:2]
+            label_y = (
+                row_bottom
+                + (row_height + (len(label_lines) - 1) * label_leading - label_size) / 2
+            )
+            if len(wrapped_label_lines) > 2 and label_lines:
                 last_line = label_lines[-1]
                 while last_line and stringWidth(
                     f"{last_line}...",
@@ -256,15 +238,6 @@ def _component_table(
             c.setFont(label_font, label_size)
             for line_index, line in enumerate(label_lines):
                 c.drawString(x + 8, label_y - line_index * label_leading, line)
-            if show_component_rate:
-                c.setFillColor(colors.HexColor("#1F2937"))
-                c.setFont(FONT_REGULAR, 7.5)
-                rate_text = (
-                    f"{float(rate_percentage):g}% of {rate_basis}"
-                    if rate_basis
-                    else f"{float(rate_percentage):g}%"
-                )
-                c.drawString(x + 8, row_bottom + 3, rate_text)
             c.setFont(FONT_REGULAR, 9)
             _draw_amount(
                 c,
@@ -525,13 +498,11 @@ def generate_reference_payslip_pdf(
         c, 20, tables_top, table_width, "EARNINGS", earnings, gross_earnings,
         primary, accent, variant=variant,
         row_count=component_row_count,
-        salary_component_percentages=(employee_info or {}).get("salary_component_percentages"),
     )
     deductions_bottom = _component_table(
         c, 20 + table_width + gap, tables_top, table_width, "DEDUCTIONS", deductions, total_deductions,
         primary, accent, variant=variant,
         row_count=component_row_count,
-        salary_component_percentages=(employee_info or {}).get("salary_component_percentages"),
     )
     table_bottom = min(earnings_bottom, deductions_bottom)
     words = number_to_words_inr(net_pay)
