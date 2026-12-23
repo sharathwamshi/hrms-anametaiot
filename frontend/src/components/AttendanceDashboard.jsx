@@ -240,7 +240,7 @@ function AttendanceRecordsTable({ employee, dates, holidays, title = "My Attenda
   );
 }
 
-function DateRangeFilter({ draft, onChange, onApply, onReset, error }) {
+function DateRangeFilter({ draft, onChange, onApply, onReset, onExport, error }) {
   return (
     <form
       className="dashboard-date-range"
@@ -259,6 +259,15 @@ function DateRangeFilter({ draft, onChange, onApply, onReset, error }) {
       </label>
       <button type="submit" className="btn btn-sm btn-primary">Apply Filter</button>
       <button type="button" className="btn btn-sm btn-outline" onClick={onReset}>Reset</button>
+      {onExport && (
+        <button
+          type="button"
+          className="btn btn-sm btn-outline dashboard-date-range-export"
+          onClick={onExport}
+        >
+          Export CSV
+        </button>
+      )}
       {error && <div className="dashboard-date-range-error" role="alert">{error}</div>}
     </form>
   );
@@ -572,6 +581,7 @@ function ManagerDashboard({ user, summary, summaryLoading, summaryError, pending
             onChange={setDraftRange}
             onApply={applyRange}
             onReset={resetRange}
+            onExport={() => downloadAttendanceSummary(exportEmployees, dates, holidays, policy, range)}
             error={rangeError}
           />
           <div className="card dashboard-analytics-card">
@@ -606,9 +616,6 @@ function ManagerDashboard({ user, summary, summaryLoading, summaryError, pending
                 emptyMessage={overviewScope === "mine" ? "No personal attendance data is available for this period." : undefined}
               />
             )}
-          </div>
-          <div className="dashboard-quick-actions">
-            <button type="button" className="btn btn-sm btn-outline" onClick={() => downloadAttendanceSummary(exportEmployees, dates, holidays, policy, range)}>Export CSV</button>
           </div>
           <div className="two-col dashboard-table-row">
             <TeamSummaryTable employees={allEmployees} dates={dates} holidays={holidays} policy={policy} />
@@ -735,9 +742,14 @@ function EmployeeDashboard({ user, summary, summaryLoading, summaryError }) {
         <>
           <div className="dashboard-controls dashboard-employee-controls">
             <div className="dashboard-selected-day">
-              <label className="dashboard-field"><span>Selected date</span><input type="date" value={selectedDate} onChange={(event) => event.target.value && setSelectedDate(event.target.value)} style={inputStyle} /></label>
-              <span className={statusClass(selectedStatus)}>{selectedStatus}</span>
-              {selectedRecord?.clock_in && <span className="muted" style={{ fontSize: 12 }}>In {fmtTime(selectedRecord.clock_in)} · Out {selectedRecord.clock_out ? fmtTime(selectedRecord.clock_out) : "—"}</span>}
+              <label className="dashboard-field dashboard-selected-date-field">
+                <span className="dashboard-selected-date-label">Selected Date</span>
+                <input type="date" value={selectedDate} onChange={(event) => event.target.value && setSelectedDate(event.target.value)} style={inputStyle} />
+              </label>
+              <div className="dashboard-selected-day-info">
+                <span className={statusClass(selectedStatus)}>{selectedStatus}</span>
+                {selectedRecord?.clock_in && <span className="muted" style={{ fontSize: 12 }}>In {fmtTime(selectedRecord.clock_in)} · Out {selectedRecord.clock_out ? fmtTime(selectedRecord.clock_out) : "—"}</span>}
+              </div>
             </div>
           </div>
 
@@ -746,10 +758,6 @@ function EmployeeDashboard({ user, summary, summaryLoading, summaryError }) {
             assignedIn={formatMinutes(Number(policy.official_check_in.split(":")[0]) * 60 + Number(policy.official_check_in.split(":")[1]))}
             assignedOut={formatMinutes(Number(policy.official_check_out.split(":")[0]) * 60 + Number(policy.official_check_out.split(":")[1]))}
           />
-          <div className="dashboard-quick-actions">
-            <button type="button" className="btn btn-sm btn-outline" onClick={() => downloadAttendanceSummary([employee], dates, holidays, policy, range)}>Export CSV</button>
-          </div>
-
           <div className="dashboard-working-summary">
             <span><strong>{metrics.eligibleDays}</strong> eligible working days</span>
             <span><strong>{metrics.totalDays}</strong> days in selected period</span>
@@ -764,6 +772,7 @@ function EmployeeDashboard({ user, summary, summaryLoading, summaryError }) {
               onChange={setDraftRange}
               onApply={applyRange}
               onReset={resetRange}
+              onExport={() => downloadAttendanceSummary([employee], dates, holidays, policy, range)}
               error={rangeError}
             />
             <div className="card">

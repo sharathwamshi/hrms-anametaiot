@@ -339,7 +339,14 @@ with app.app_context():
     response = client.post(f"/api/payroll/payslips/{payslip_id}/publish", headers=finance_headers)
     check("Finance publishes payslip", response.status_code == 200 and response.get_json()["status"] == "published")
     response = client.get(f"/api/payroll/payslips/{employee.id}", headers=employee_headers)
-    check("employee sees only their published payslip", response.status_code == 200 and [row["id"] for row in response.get_json()] == [payslip_id])
+    employee_payslips = response.get_json()
+    check(
+        "employee endpoint returns year data for published payslips",
+        response.status_code == 200
+        and [row["id"] for row in employee_payslips] == [payslip_id]
+        and employee_payslips[0]["year"] == 2026
+        and employee_payslips[0]["status"] == "published",
+    )
     check("employee's all-payslips endpoint is restricted to their own records", client.get(
         "/api/payroll/payslips", headers=employee_headers,
     ).get_json() == [response.get_json()[0]])

@@ -16,6 +16,10 @@ import {
   formatPayslipComponentAmount,
   getVisiblePayslipDeductions,
 } from "../utils/payslipDeductions";
+import {
+  filterPayslipsByMonthAndYear,
+  getAvailablePayslipYears,
+} from "../utils/payslipFilters";
 
 const PAYROLL_ADMIN_ROLES = PAYROLL_MANAGEMENT_ROLES;
 const SALARY_STRUCTURE_ROLES = PAYROLL_MANAGEMENT_ROLES;
@@ -39,6 +43,8 @@ export default function Payroll() {
   const canManageSalaryStructures = SALARY_STRUCTURE_ROLES.includes(user.role);
   const canManageCtc = CTC_MANAGEMENT_ROLES.includes(user.role);
   const isManager = user.role === ROLES.MANAGER;
+  const isEmployee = user.role === ROLES.EMPLOYEE;
+  const isSelfPayslipUser = isEmployee || user.role === ROLES.CONTRACT_EMPLOYEE;
   const canRunContractPayroll = CONTRACT_PAYROLL_ROLES.includes(user.role);
   const [tab, setTab] = useState(canManageSalaryStructures ? "structures" : "payslips");
   const [showCtcModal, setShowCtcModal] = useState(false);
@@ -81,11 +87,11 @@ export default function Payroll() {
     setLoading(true);
     const filterMonth = isAdmin ? publishedMonth : month;
     const filterYear = isAdmin ? publishedYear : year;
-    const params = {
+    const params = isSelfPayslipUser ? {} : {
       ...(filterMonth ? { month: filterMonth } : {}),
       ...(filterYear ? { year: filterYear } : {}),
     };
-    if (user.role !== ROLES.EMPLOYEE) {
+    if (!isSelfPayslipUser) {
       const { data } = await client.get("/payroll/payslips", { params });
       setAllPayslips(data);
     } else {
@@ -104,6 +110,11 @@ export default function Payroll() {
     if (!isAdmin) return;
     client.get("/payroll/coverage", { params: { month, year } }).then(({ data }) => setCoverage(data.summary)).catch(() => {});
   }, [isAdmin, month, year, coverageVersion]);
+
+  const availablePayslipYears = getAvailablePayslipYears(myPayslips);
+  const visiblePayslips = isSelfPayslipUser
+    ? filterPayslipsByMonthAndYear(myPayslips, month, year)
+    : allPayslips;
 
   const generate = async () => {
     setGenerating(true);
@@ -303,11 +314,29 @@ export default function Payroll() {
             <p className="muted" style={{ fontSize: 11.5, marginTop: -8, marginBottom: 12 }}>Click a row to view, print, or download a full payslip.</p>
             {payslipError && <div className="login-error" role="alert" style={{ marginBottom: 12 }}>{payslipError}</div>}
             <div style={{ display: "flex", gap: 8, flexWrap: "wrap", marginBottom: 12 }}>
-              <select value={month} onChange={(e) => setMonth(e.target.value ? Number(e.target.value) : "")} style={inputStyle}>
+              <select
+                value={month}
+                onChange={(e) => setMonth(e.target.value ? Number(e.target.value) : "")}
+                style={isSelfPayslipUser ? { ...inputStyle, width: 140, height: 36 } : inputStyle}
+              >
                 <option value="">All months</option>
                 {MONTH_NAMES.map((name, i) => <option key={name} value={i + 1}>{name}</option>)}
               </select>
-              <input type="number" value={year} onChange={(e) => setYear(e.target.value ? Number(e.target.value) : "")} placeholder="All years" style={{ ...inputStyle, width: 120 }} />
+              {isSelfPayslipUser ? (
+                <select
+                  aria-label="Payslip year"
+                  value={year}
+                  onChange={(e) => setYear(e.target.value ? Number(e.target.value) : "")}
+                  style={{ ...inputStyle, width: 140, height: 36 }}
+                >
+                  <option value="">All years</option>
+                  {availablePayslipYears.map((availableYear) => (
+                    <option key={availableYear} value={availableYear}>{availableYear}</option>
+                  ))}
+                </select>
+              ) : (
+                <input type="number" value={year} onChange={(e) => setYear(e.target.value ? Number(e.target.value) : "")} placeholder="All years" style={{ ...inputStyle, width: 120 }} />
+              )}
             </div>
             {loading ? (
               <Loader />
@@ -321,10 +350,10 @@ export default function Payroll() {
                     </tr>
                   </thead>
                   <tbody>
-                    {(user.role === ROLES.EMPLOYEE ? myPayslips : allPayslips).length === 0 && (
+                    {visiblePayslips.length === 0 && (
                       <tr className="empty-row"><td colSpan={user.role === ROLES.EMPLOYEE ? 9 : 10}>No published payslips found.</td></tr>
                     )}
-                    {(user.role === ROLES.EMPLOYEE ? myPayslips : allPayslips).map((p) => (
+                    {visiblePayslips.map((p) => (
                       <tr key={p.id} onClick={() => setSelectedPayslip(p)} style={{ cursor: "pointer" }}>
                         {user.role !== ROLES.EMPLOYEE && <td>{p.employee_name}</td>}
                         <td>{PAYROLL_COMPANY_LABELS[p.company_name] || p.company_name || "—"}</td>
