@@ -492,7 +492,7 @@ export default function ClockWidget({
                 </div>
               )}
             </div>
-            <div className={isFloating ? "quick-attendance-actions" : ""}>
+            <div className={isFloating ? "quick-attendance-actions" : "clock-widget-actions"}>
               {(!isFloating || (!attendanceLoading && !attendanceLoadError)) && !record?.clock_in && (
           <button className="btn btn-success" disabled={busy} onClick={openClockIn}>
             {busy ? "Please wait…" : "Clock In"}
