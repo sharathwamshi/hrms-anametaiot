@@ -1,15 +1,17 @@
 import ClockWidget from "./ClockWidget";
-import AnnouncementFeedCard from "./AnnouncementFeedCard";
+import DashboardAnnouncementSection from "./DashboardAnnouncementSection";
 
-export default function DashboardTopWidgets({ summary, loading, error }) {
+export default function DashboardTopWidgets({ summary, loading, error, userId, pendingRequests }) {
   return (
-    <div className="two-col dashboard-top-widgets">
-      <ClockWidget />
-      <AnnouncementFeedCard
+    <>
+      <ClockWidget presentation="dashboard" />
+      {pendingRequests}
+      <DashboardAnnouncementSection
         announcements={summary?.recent_announcements}
         loading={loading}
         error={error}
+        userId={userId}
       />
-    </div>
+    </>
   );
 }

@@ -14,6 +14,7 @@ export default function LeaveBalanceSummary({
   loading = false,
   error = "",
   showLink = true,
+  className = "",
 }) {
   const sick = balances.find((balance) => isSickLeave(balance));
   const casualTaken = requests
@@ -22,7 +23,7 @@ export default function LeaveBalanceSummary({
   const salaryDeductibleDays = casualTaken;
 
   return (
-    <section className="card section-gap" aria-labelledby="leave-balance-heading">
+    <section className={`card section-gap${className ? ` ${className}` : ""}`} aria-labelledby="leave-balance-heading">
       <div className="card-title-row">
         <h3 id="leave-balance-heading">Leave Balances</h3>
         {showLink && <Link className="btn btn-sm btn-outline" to="/leave">View Leave</Link>}

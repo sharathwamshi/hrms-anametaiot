@@ -1,5 +1,4 @@
 import { useEffect, useMemo, useRef, useState } from "react";
-import { Link } from "react-router-dom";
 import {
   CartesianGrid,
   Line,
@@ -11,7 +10,11 @@ import {
 } from "recharts";
 import client from "../api/client";
 import Loader from "./Loader";
+import ClockWidget from "./ClockWidget";
 import DashboardTopWidgets from "./DashboardTopWidgets";
+import DashboardAnnouncementSection from "./DashboardAnnouncementSection";
+import DashboardAccordion, { DashboardSectionIcon } from "./DashboardAccordion";
+import DashboardHeader from "./DashboardHeader";
 import DashboardPendingRequests from "./DashboardPendingRequests";
 import { buildAttendanceSummaryCsv } from "../utils/attendanceSummaryCsv";
 import {
@@ -27,6 +30,7 @@ import {
   parseDateKey,
 } from "../utils/attendanceDashboard";
 import { fmtTime, localDateStr, setCompanyTimezone } from "../utils/attendanceTime";
+import { sortAnnouncementsByPublication } from "../utils/officialAnnouncements.js";
 import SmartTable from "./SmartTable";
 
 const inputStyle = { border: "1px solid var(--color-border)", borderRadius: 8, padding: "8px 10px", background: "#fff" };
@@ -210,17 +214,20 @@ function AttendanceChart({ trend, emptyMessage = "No attendance data is availabl
   );
 }
 
-function AttendanceRecordsTable({ employee, dates, holidays, title = "My Attendance Details" }) {
+function AttendanceRecordsTable({ employee, dates, holidays, title = "My Attendance Details", embedded = false }) {
   const rows = dates.slice().reverse().map((date) => ({
     date,
     record: dayRecordFor(employee, date),
     status: statusFor(employee, date, holidays, todayKey()),
   }));
   return (
-    <div className="card">
-      <div className="card-title-row"><h3>{title}</h3><span className="muted" style={{ fontSize: 12 }}>{rows.length} date(s)</span></div>
+    <div className={embedded ? "dashboard-attendance-table" : "card"}>
+      <div className="card-title-row">
+        {!embedded && <h3>{title}</h3>}
+        <span className="muted" style={{ fontSize: 12 }}>{rows.length} date(s)</span>
+      </div>
       <div className="table-wrap">
-        <SmartTable className="data-table">
+        <SmartTable className="data-table" tableId={embedded ? "employee-attendance-details" : "my-attendance-details"} searchAlways={embedded}>
           <thead><tr><th>Date</th><th>Day</th><th>Check-in</th><th>Check-out</th><th>Status</th></tr></thead>
           <tbody>
             {rows.length === 0 && <tr className="empty-row"><td colSpan={5}>No attendance records are available for this period.</td></tr>}
@@ -240,10 +247,10 @@ function AttendanceRecordsTable({ employee, dates, holidays, title = "My Attenda
   );
 }
 
-function DateRangeFilter({ draft, onChange, onApply, onReset, onExport, error }) {
+function DateRangeFilter({ draft, onChange, onApply, onReset, onExport, error, className = "" }) {
   return (
     <form
-      className="dashboard-date-range"
+      className={`dashboard-date-range${className ? ` ${className}` : ""}`}
       onSubmit={(event) => {
         event.preventDefault();
         onApply();
@@ -450,13 +457,12 @@ function ManagerDashboard({ user, summary, summaryLoading, summaryError, pending
   const [draftRange, setDraftRange] = useState(defaultRange);
   const [range, setRange] = useState(defaultRange);
   const [rangeError, setRangeError] = useState("");
-  const [selectedDate, setSelectedDate] = useState(todayKey());
+  const selectedDate = todayKey();
   const [teamFilter, setTeamFilter] = useState("");
   const [overviewScope, setOverviewScope] = useState("team");
   const [personalOverview, setPersonalOverview] = useState(null);
   const [personalOverviewLoading, setPersonalOverviewLoading] = useState(false);
   const [personalOverviewError, setPersonalOverviewError] = useState("");
-  const [search, setSearch] = useState("");
   const [statusFilter, setStatusFilter] = useState("");
   const [selectedEmployee, setSelectedEmployee] = useState(null);
   const [response, setResponse] = useState(null);
@@ -535,7 +541,7 @@ function ManagerDashboard({ user, summary, summaryLoading, summaryError, pending
   const holidays = response?.holidays || [];
   const metrics = attendanceMetrics(employees, dates, holidays, policy);
   const trend = buildAttendanceTrend(employees, dates, holidays, policy);
-  const exportEmployees = filterTeamEmployees(allEmployees, selectedDate, holidays, search, teamFilter, statusFilter);
+  const exportEmployees = filterTeamEmployees(allEmployees, selectedDate, holidays, "", teamFilter, statusFilter);
   const absentSelectedDate = selectedDate > todayKey()
     ? 0
     : employees.filter((employee) => statusFor(employee, selectedDate, holidays, todayKey()) === "Absent").length;
@@ -551,122 +557,129 @@ function ManagerDashboard({ user, summary, summaryLoading, summaryError, pending
 
   return (
     <div className="attendance-dashboard">
-      <section className="dashboard-welcome">
-        <div>
-          <div className="dashboard-eyebrow">MANAGER OVERVIEW</div>
-          <h2>Good {new Date().getHours() < 12 ? "morning" : new Date().getHours() < 17 ? "afternoon" : "evening"}, {user.full_name.split(" ")[0]}</h2>
-          <p>Track your team's attendance, review requests and explore individual trends.</p>
-          {allEmployees.some((employee) => employee.is_demo_account) && <span className="dashboard-demo-label">Includes marked demo employee accounts</span>}
-        </div>
-        <div className="dashboard-date-card">
-          <span>Today</span><strong>{formatDate(todayKey(), { weekday: "long", day: "numeric", month: "long", year: "numeric" })}</strong>
-          <small>Attendance policy · {policy.official_check_in}–{policy.official_check_out}</small>
-        </div>
-      </section>
-
-      <DashboardTopWidgets summary={summary} loading={summaryLoading} error={summaryError} />
-      {pendingRequests}
-
-      <div className="dashboard-toolbar">
-        <label className="dashboard-field"><span>Search team</span><input value={search} onChange={(event) => setSearch(event.target.value)} placeholder="Employee name, ID or team" style={inputStyle} /></label>
-        <label className="dashboard-field"><span>Selected date</span><input type="date" value={selectedDate} max={todayKey()} onChange={(event) => event.target.value && setSelectedDate(event.target.value)} style={inputStyle} /></label>
-      </div>
+      <DashboardHeader
+        user={user}
+        shiftLabel={`${policy.official_check_in} – ${policy.official_check_out}`}
+      />
+      <DashboardTopWidgets
+        summary={summary}
+        loading={summaryLoading}
+        error={summaryError}
+        userId={user.id}
+        pendingRequests={pendingRequests}
+      />
 
       {error && <div className="login-error" role="alert">{error}</div>}
       {loading ? <Loader /> : response && (
         <>
-          <SummaryCards manager totalEmployees={employees.length} metrics={metrics} absentToday={absentSelectedDate} />
-          <DateRangeFilter
-            draft={draftRange}
-            onChange={setDraftRange}
-            onApply={applyRange}
-            onReset={resetRange}
-            onExport={() => downloadAttendanceSummary(exportEmployees, dates, holidays, policy, range)}
-            error={rangeError}
-          />
-          <div className="card dashboard-analytics-card">
-            <div className="card-title-row dashboard-analytics-header">
-              <div><h3>{overviewScope === "mine" ? "My Attendance Overview" : "Team Attendance Overview"}</h3><div className="muted" style={{ fontSize: 12, marginTop: 3 }}>{formatDate(range.from, { day: "numeric", month: "short" })} – {formatDate(range.to, { day: "numeric", month: "short", year: "numeric" })} · Attendance {overviewAttendanceLabel}</div></div>
-              <div className="dashboard-controls">
-                <select
-                  value={overviewScope === "mine" ? "__my_attendance__" : teamFilter}
-                  onChange={(event) => {
-                    if (event.target.value === "__my_attendance__") {
-                      setOverviewScope("mine");
-                    } else {
-                      changeTeamFilter(event.target.value);
-                    }
-                  }}
-                  aria-label="Attendance overview"
-                  style={inputStyle}
-                >
-                  <option value="">All teams</option>
-                  {teams.map((team) => <option key={team} value={team}>{team}</option>)}
-                  <option value="__my_attendance__">My attendance</option>
-                </select>
+          <DashboardAccordion
+            id="manager-attendance-stats"
+            title="Attendance Stats"
+            icon={<DashboardSectionIcon type="stats" />}
+          >
+            <SummaryCards manager totalEmployees={employees.length} metrics={metrics} absentToday={absentSelectedDate} />
+            <DateRangeFilter
+              draft={draftRange}
+              onChange={setDraftRange}
+              onApply={applyRange}
+              onReset={resetRange}
+              onExport={() => downloadAttendanceSummary(exportEmployees, dates, holidays, policy, range)}
+              error={rangeError}
+              className="dashboard-aligned-date-range"
+            />
+            <div className="card dashboard-analytics-card">
+              <div className="card-title-row dashboard-analytics-header">
+                <div><h3>{overviewScope === "mine" ? "My Attendance Overview" : "Team Attendance Overview"}</h3><div className="muted" style={{ fontSize: 12, marginTop: 3 }}>{formatDate(range.from, { day: "numeric", month: "short" })} – {formatDate(range.to, { day: "numeric", month: "short", year: "numeric" })} · Attendance {overviewAttendanceLabel}</div></div>
+                <div className="dashboard-controls">
+                  <select
+                    value={overviewScope === "mine" ? "__my_attendance__" : teamFilter}
+                    onChange={(event) => {
+                      if (event.target.value === "__my_attendance__") {
+                        setOverviewScope("mine");
+                      } else {
+                        changeTeamFilter(event.target.value);
+                      }
+                    }}
+                    aria-label="Attendance overview"
+                    style={inputStyle}
+                  >
+                    <option value="">All teams</option>
+                    {teams.map((team) => <option key={team} value={team}>{team}</option>)}
+                    <option value="__my_attendance__">My attendance</option>
+                  </select>
+                </div>
+              </div>
+              {overviewScope === "mine" && personalOverviewLoading ? (
+                <Loader label="Loading your attendance overview..." />
+              ) : overviewScope === "mine" && personalOverviewError ? (
+                <div className="login-error" role="alert">{personalOverviewError}</div>
+              ) : (
+                <AttendanceChart
+                  trend={overviewTrend}
+                  emptyMessage={overviewScope === "mine" ? "No personal attendance data is available for this period." : undefined}
+                />
+              )}
+            </div>
+            <div className="two-col dashboard-table-row">
+              <TeamSummaryTable employees={allEmployees} dates={dates} holidays={holidays} policy={policy} />
+              <div className="card dashboard-period-summary">
+                <div className="card-title-row"><h3>Period Summary</h3></div>
+                <ProgressMetric label="Overall attendance" value={metrics.attendancePct} />
+                <ProgressMetric label="On-time check-in" value={metrics.onTimeCheckInPct} />
+                <ProgressMetric label="On-time check-out" value={metrics.onTimeCheckOutPct} />
+                <div className="muted" style={{ fontSize: 11, marginTop: 14 }}>
+                  {metrics.eligibleDays} eligible employee-days · {metrics.totalDays} calendar days. Holidays and approved leave are excluded.
+                </div>
               </div>
             </div>
-            {overviewScope === "mine" && personalOverviewLoading ? (
-              <Loader label="Loading your attendance overview..." />
-            ) : overviewScope === "mine" && personalOverviewError ? (
-              <div className="login-error" role="alert">{personalOverviewError}</div>
-            ) : (
-              <AttendanceChart
-                trend={overviewTrend}
-                emptyMessage={overviewScope === "mine" ? "No personal attendance data is available for this period." : undefined}
+          </DashboardAccordion>
+          <DashboardAccordion
+            id="manager-attendance-details"
+            title="Team Attendance Details"
+            icon={<DashboardSectionIcon type="details" />}
+          >
+            <div className="dashboard-filter-row">
+              <label className="dashboard-field"><span>Team</span><select value={teamFilter} onChange={(event) => changeTeamFilter(event.target.value)} style={inputStyle}><option value="">All teams</option>{teams.map((team) => <option key={team} value={team}>{team}</option>)}</select></label>
+              <label className="dashboard-field"><span>Status on selected date</span><select value={statusFilter} onChange={(event) => setStatusFilter(event.target.value)} style={inputStyle}><option value="">All statuses</option>{["Present", "Absent", "On leave", "Holiday", "Non-working day", "Scheduled", "Not clocked in"].map((status) => <option key={status} value={status}>{status}</option>)}</select></label>
+            </div>
+            <TeamAttendanceTable
+              employees={allEmployees}
+              dates={dates}
+              holidays={holidays}
+              policy={policy}
+              selectedDate={selectedDate}
+              search=""
+              teamFilter={teamFilter}
+              statusFilter={statusFilter}
+              onSelectEmployee={setSelectedEmployee}
+            />
+            {selectedEmployee && (
+              <EmployeeDetail
+                key={`${selectedEmployee.id}-${range.from}-${range.to}`}
+                employee={selectedEmployee}
+                from={range.from}
+                to={range.to}
+                policy={policy}
+                onClose={() => setSelectedEmployee(null)}
               />
             )}
-          </div>
-          <div className="two-col dashboard-table-row">
-            <TeamSummaryTable employees={allEmployees} dates={dates} holidays={holidays} policy={policy} />
-            <div className="card dashboard-period-summary">
-              <div className="card-title-row"><h3>Period Summary</h3></div>
-              <ProgressMetric label="Overall attendance" value={metrics.attendancePct} />
-              <ProgressMetric label="On-time check-in" value={metrics.onTimeCheckInPct} />
-              <ProgressMetric label="On-time check-out" value={metrics.onTimeCheckOutPct} />
-              <div className="muted" style={{ fontSize: 11, marginTop: 14 }}>
-                {metrics.eligibleDays} eligible employee-days · {metrics.totalDays} calendar days. Holidays and approved leave are excluded.
-              </div>
-            </div>
-          </div>
-          <div className="dashboard-filter-row">
-            <label className="dashboard-field"><span>Team</span><select value={teamFilter} onChange={(event) => changeTeamFilter(event.target.value)} style={inputStyle}><option value="">All teams</option>{teams.map((team) => <option key={team} value={team}>{team}</option>)}</select></label>
-            <label className="dashboard-field"><span>Status on selected date</span><select value={statusFilter} onChange={(event) => setStatusFilter(event.target.value)} style={inputStyle}><option value="">All statuses</option>{["Present", "Absent", "On leave", "Holiday", "Non-working day", "Scheduled", "Not clocked in"].map((status) => <option key={status} value={status}>{status}</option>)}</select></label>
-          </div>
-          <TeamAttendanceTable
-            employees={allEmployees}
-            dates={dates}
-            holidays={holidays}
-            policy={policy}
-            selectedDate={selectedDate}
-            search={search}
-            teamFilter={teamFilter}
-            statusFilter={statusFilter}
-            onSelectEmployee={setSelectedEmployee}
-          />
-          {selectedEmployee && (
-            <EmployeeDetail
-              key={`${selectedEmployee.id}-${range.from}-${range.to}`}
-              employee={selectedEmployee}
-              from={range.from}
-              to={range.to}
-              policy={policy}
-              onClose={() => setSelectedEmployee(null)}
-            />
-          )}
+          </DashboardAccordion>
         </>
       )}
     </div>
   );
 }
 
-function EmployeeDashboard({ user, summary, summaryLoading, summaryError }) {
+function EmployeeDashboard({ user }) {
   const defaultRange = useMemo(() => dateRange("monthly", todayKey()), []);
   const [draftRange, setDraftRange] = useState(defaultRange);
   const [range, setRange] = useState(defaultRange);
   const [rangeError, setRangeError] = useState("");
-  const [selectedDate, setSelectedDate] = useState(todayKey());
   const [calendar, setCalendar] = useState(null);
+  const [announcements, setAnnouncements] = useState([]);
+  const [announcementLoading, setAnnouncementLoading] = useState(true);
+  const [announcementError, setAnnouncementError] = useState("");
+  const [announcementRefresh, setAnnouncementRefresh] = useState(0);
   const [policy, setPolicy] = useState({ official_check_in: "09:30", official_check_out: "18:30", attendance_buffer_minutes: 10 });
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
@@ -700,6 +713,41 @@ function EmployeeDashboard({ user, summary, summaryLoading, summaryError }) {
     return () => { active = false; };
   }, [user, range.from, range.to]);
 
+  useEffect(() => {
+    let active = true;
+    setAnnouncementLoading(true);
+    setAnnouncementError("");
+    Promise.all([
+      client.get("/announcements", { params: { scope: "visible" } }),
+      client.get("/polls", { params: { scope: "visible" } }),
+    ])
+      .then(([announcementResponse, pollResponse]) => {
+        if (!active) return;
+        const polls = (Array.isArray(pollResponse.data) ? pollResponse.data : [])
+          .filter((poll) => poll.status === "active")
+          .map((poll) => ({
+            ...poll,
+            kind: "poll",
+            message: poll.description?.trim() || "Share your response in the company poll.",
+            priority: "normal",
+            publish_at: poll.published_at || poll.created_at,
+            expires_at: poll.end_at,
+          }));
+        const items = [
+          ...(Array.isArray(announcementResponse.data) ? announcementResponse.data : []),
+          ...polls,
+        ];
+        setAnnouncements(sortAnnouncementsByPublication(items));
+      })
+      .catch((err) => {
+        if (active) setAnnouncementError(err?.response?.data?.message || "Could not load announcements.");
+      })
+      .finally(() => {
+        if (active) setAnnouncementLoading(false);
+      });
+    return () => { active = false; };
+  }, [user.id, announcementRefresh]);
+
   const applyRange = () => {
     const validationError = dateRangeError(draftRange.from, draftRange.to);
     setRangeError(validationError);
@@ -718,55 +766,52 @@ function EmployeeDashboard({ user, summary, summaryLoading, summaryError }) {
   const holidays = calendar?.holidays || [];
   const metrics = attendanceMetrics(employee ? [employee] : [], dates, holidays, policy);
   const trend = buildAttendanceTrend(employee ? [employee] : [], dates, holidays, policy);
-  const selectedRecord = dayRecordFor(employee, selectedDate);
-  const selectedStatus = employee ? statusFor(employee, selectedDate, holidays, todayKey()) : "No data";
 
   return (
     <div className="attendance-dashboard employee-dashboard">
-      <section className="dashboard-welcome employee">
-        <div>
-          <div className="dashboard-eyebrow">MY ATTENDANCE</div>
-          <h2>Hello, {employee?.full_name || user.full_name}</h2>
-          <p>{employee?.designation || user.designation || "Employee"} · {employee?.employee_code || user.employee_code}</p>
-        </div>
-        <div className="dashboard-date-card">
-          <span>Today</span><strong>{formatDate(todayKey(), { weekday: "long", day: "numeric", month: "long", year: "numeric" })}</strong>
-          <small>{calendar?.user?.department || user.department || "Employee"} · {policy.official_check_in}–{policy.official_check_out}</small>
-        </div>
-      </section>
-
-      <DashboardTopWidgets summary={summary} loading={summaryLoading} error={summaryError} />
+      <DashboardHeader
+        user={user}
+        identity={employee || user}
+        department={calendar?.user?.department || user.department}
+        shiftLabel={calendar
+          ? `${policy.official_check_in || "—"} – ${policy.official_check_out || "—"}`
+          : "Shift timings loading"}
+      />
 
       {error && <div className="login-error" role="alert">{error}</div>}
-      {loading ? <Loader /> : employee && (
+      {!employee && loading ? <Loader /> : employee && (
         <>
-          <div className="dashboard-controls dashboard-employee-controls">
-            <div className="dashboard-selected-day">
-              <label className="dashboard-field dashboard-selected-date-field">
-                <span className="dashboard-selected-date-label">Selected Date</span>
-                <input type="date" value={selectedDate} onChange={(event) => event.target.value && setSelectedDate(event.target.value)} style={inputStyle} />
-              </label>
-              <div className="dashboard-selected-day-info">
-                <span className={statusClass(selectedStatus)}>{selectedStatus}</span>
-                {selectedRecord?.clock_in && <span className="muted" style={{ fontSize: 12 }}>In {fmtTime(selectedRecord.clock_in)} · Out {selectedRecord.clock_out ? fmtTime(selectedRecord.clock_out) : "—"}</span>}
-              </div>
-            </div>
-          </div>
+          <ClockWidget presentation="employee-dashboard" />
 
-          <SummaryCards
-            metrics={metrics}
-            assignedIn={formatMinutes(Number(policy.official_check_in.split(":")[0]) * 60 + Number(policy.official_check_in.split(":")[1]))}
-            assignedOut={formatMinutes(Number(policy.official_check_out.split(":")[0]) * 60 + Number(policy.official_check_out.split(":")[1]))}
+          <DashboardAnnouncementSection
+            id="employee-announcements"
+            announcements={announcements}
+            loading={announcementLoading}
+            error={announcementError}
+            userId={user.id}
+            showAll
+            showAllPriorities
+            onOpen={() => setAnnouncementRefresh((current) => current + 1)}
           />
-          <div className="dashboard-working-summary">
-            <span><strong>{metrics.eligibleDays}</strong> eligible working days</span>
-            <span><strong>{metrics.totalDays}</strong> days in selected period</span>
-            <span><strong>{metrics.holidays}</strong> holidays / non-working dates</span>
-            <span><strong>{metrics.presentDays}</strong> present</span>
-            <span><strong>{metrics.absentDays}</strong> absent</span>
-          </div>
 
-          <div className="dashboard-employee-analytics">
+          <DashboardAccordion
+            id="employee-attendance-stats"
+            title="Attendance Stats"
+            icon={<DashboardSectionIcon type="stats" />}
+            contentClassName="dashboard-attendance-stats-content"
+          >
+            <SummaryCards
+              metrics={metrics}
+              assignedIn={formatMinutes(Number(policy.official_check_in.split(":")[0]) * 60 + Number(policy.official_check_in.split(":")[1]))}
+              assignedOut={formatMinutes(Number(policy.official_check_out.split(":")[0]) * 60 + Number(policy.official_check_out.split(":")[1]))}
+            />
+            <div className="dashboard-working-summary">
+              <span><strong>{metrics.eligibleDays}</strong> eligible working days</span>
+              <span><strong>{metrics.totalDays}</strong> days in selected period</span>
+              <span><strong>{metrics.holidays}</strong> holidays / non-working dates</span>
+              <span><strong>{metrics.presentDays}</strong> present</span>
+              <span><strong>{metrics.absentDays}</strong> absent</span>
+            </div>
             <DateRangeFilter
               draft={draftRange}
               onChange={setDraftRange}
@@ -774,6 +819,7 @@ function EmployeeDashboard({ user, summary, summaryLoading, summaryError }) {
               onReset={resetRange}
               onExport={() => downloadAttendanceSummary([employee], dates, holidays, policy, range)}
               error={rangeError}
+              className="dashboard-aligned-date-range"
             />
             <div className="card">
               <div className="card-title-row">
@@ -787,9 +833,15 @@ function EmployeeDashboard({ user, summary, summaryLoading, summaryError }) {
               </div>
               <div className="muted" style={{ fontSize: 11, marginTop: 10 }}>Rates use eligible scheduled workdays. Holidays and approved leave are excluded; missing punches are not on time.</div>
             </div>
-          </div>
+          </DashboardAccordion>
 
-          <AttendanceRecordsTable employee={employee} dates={dates} holidays={holidays} />
+          <DashboardAccordion
+            id="employee-attendance-details"
+            title="My Attendance Details"
+            icon={<DashboardSectionIcon type="details" />}
+          >
+            <AttendanceRecordsTable employee={employee} dates={dates} holidays={holidays} embedded />
+          </DashboardAccordion>
         </>
       )}
     </div>
@@ -806,5 +858,5 @@ export default function AttendanceDashboard({
 }) {
   return manager
     ? <ManagerDashboard user={user} summary={summary} summaryLoading={summaryLoading} summaryError={summaryError} pendingRequests={pendingRequests} />
-    : <EmployeeDashboard user={user} summary={summary} summaryLoading={summaryLoading} summaryError={summaryError} />;
+    : <EmployeeDashboard user={user} />;
 }

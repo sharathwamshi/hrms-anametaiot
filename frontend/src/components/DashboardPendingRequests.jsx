@@ -1,14 +1,72 @@
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { Link } from "react-router-dom";
 import client from "../api/client";
+import DashboardAccordion from "./DashboardAccordion";
 import Loader from "./Loader";
 import SmartTable from "./SmartTable";
 
-export default function DashboardPendingRequests() {
+const READ_REQUESTS_STORAGE_PREFIX = "hrms_manager_pending_requests_read_";
+
+function readRequestKeys(userId) {
+  try {
+    const stored = JSON.parse(localStorage.getItem(`${READ_REQUESTS_STORAGE_PREFIX}${userId}`) || "[]");
+    return new Set(Array.isArray(stored) ? stored.filter((key) => typeof key === "string") : []);
+  } catch (error) {
+    console.warn("Could not load pending request read state.", error);
+    return new Set();
+  }
+}
+
+function storeRequestKeys(userId, keys) {
+  try {
+    localStorage.setItem(`${READ_REQUESTS_STORAGE_PREFIX}${userId}`, JSON.stringify([...keys]));
+  } catch (error) {
+    console.warn("Could not save pending request read state.", error);
+  }
+}
+
+function PendingRequestsBell({ expanded, unreadCount, onClick }) {
+  return (
+    <button
+      type="button"
+      className="dashboard-notification-button"
+      aria-label={unreadCount ? `${unreadCount} new pending requests` : "Pending requests"}
+      aria-expanded={expanded}
+      title="Pending requests"
+      onClick={onClick}
+    >
+      <svg aria-hidden="true" viewBox="0 0 20 20" width="19" height="19" fill="none">
+        <path d="M15 7a5 5 0 0 0-10 0c0 6-2 6-2 8h14c0-2-2-2-2-8ZM8 18h4" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round" />
+      </svg>
+      {unreadCount > 0 && <span className="dashboard-notification-dot" aria-hidden="true" />}
+    </button>
+  );
+}
+
+export default function DashboardPendingRequests({ userId, showNotifications = false }) {
   const [requests, setRequests] = useState([]);
   const [loading, setLoading] = useState(true);
   const [busy, setBusy] = useState("");
   const [error, setError] = useState("");
+  const [readKeys, setReadKeys] = useState(() => showNotifications ? readRequestKeys(userId) : new Set());
+  const expandedRef = useRef(false);
+
+  useEffect(() => {
+    if (showNotifications) setReadKeys(readRequestKeys(userId));
+  }, [showNotifications]);
+
+  useEffect(() => {
+    if (showNotifications) storeRequestKeys(userId, readKeys);
+  }, [readKeys, showNotifications, userId]);
+
+  const markRequestsRead = useCallback((keys) => {
+    if (!showNotifications || !keys.length) return;
+    setReadKeys((current) => {
+      const next = new Set(current);
+      keys.forEach((key) => next.add(key));
+      return next;
+    });
+  }, [showNotifications, userId]);
 
   const load = useCallback(async () => {
     setError("");
@@ -27,15 +85,47 @@ export default function DashboardPendingRequests() {
         requestType: "Attendance correction",
         key: `attendance-${request.id}`,
       }));
-      setRequests([...leaveRequests, ...attendanceRequests].slice(0, 6));
+      const nextRequests = [...leaveRequests, ...attendanceRequests].slice(0, 6);
+      setRequests(nextRequests);
+      if (showNotifications) {
+        const activeKeys = nextRequests.map((request) => request.key);
+        setReadKeys((current) => {
+          const activeKeySet = new Set(activeKeys);
+          const next = new Set([...current].filter((key) => activeKeySet.has(key)));
+          if (expandedRef.current) activeKeys.forEach((key) => next.add(key));
+          return next;
+        });
+      }
     } catch (err) {
       setError(err?.response?.data?.message || "Could not load pending requests.");
     } finally {
       setLoading(false);
     }
-  }, []);
+  }, [showNotifications, userId]);
 
-  useEffect(() => { load(); }, [load]);
+  useEffect(() => {
+    load();
+    if (!showNotifications) return undefined;
+    const refreshVisibleRequests = () => {
+      if (document.visibilityState === "visible") load();
+    };
+    const refreshInterval = window.setInterval(refreshVisibleRequests, 30000);
+    document.addEventListener("visibilitychange", refreshVisibleRequests);
+    return () => {
+      window.clearInterval(refreshInterval);
+      document.removeEventListener("visibilitychange", refreshVisibleRequests);
+    };
+  }, [load, showNotifications]);
+
+  const handleExpandedChange = useCallback((expanded) => {
+    expandedRef.current = expanded;
+    if (expanded) markRequestsRead(requests.map((request) => request.key));
+  }, [markRequestsRead, requests]);
+
+  const unreadCount = requests.reduce(
+    (count, request) => count + (readKeys.has(request.key) ? 0 : 1),
+    0,
+  );
 
   const decide = async (request, decision) => {
     let comment = "";
@@ -68,14 +158,29 @@ export default function DashboardPendingRequests() {
   };
 
   return (
-    <>
-    <section className="card dashboard-pending section-gap" aria-label="Pending requests">
-      <div className="card-title-row">
-        <div>
-          <h3>Pending Requests</h3>
-          <div className="muted" style={{ fontSize: 12, marginTop: 4 }}>Leave and attendance correction approvals</div>
-        </div>
-      </div>
+    <DashboardAccordion
+      id="manager-pending-requests"
+      icon={<span aria-hidden="true" />}
+      title={(
+        <span style={{ display: "flex", flexDirection: "column", gap: 4 }}>
+          <span>Pending Requests</span>
+          <span className="muted" style={{ fontSize: 12, fontWeight: 400 }}>
+            Leave and attendance correction approvals
+          </span>
+        </span>
+      )}
+      actions={showNotifications && requests.length > 0
+        ? (expanded, toggleExpanded) => (
+          <PendingRequestsBell
+            expanded={expanded}
+            unreadCount={unreadCount}
+            onClick={toggleExpanded}
+          />
+        )
+        : null}
+      onExpandedChange={handleExpandedChange}
+      contentClassName="dashboard-pending"
+    >
       {error && <div className="login-error" role="alert" style={{ marginBottom: 12 }}>{error}</div>}
       {loading ? <Loader /> : requests.length === 0 ? (
         <div className="muted" style={{ fontSize: 13 }}>There are no pending requests in your approval scope.</div>
@@ -121,7 +226,6 @@ export default function DashboardPendingRequests() {
         <span className="muted" style={{ fontSize: 11.5 }}>Approval actions use the existing HRMS APIs and permissions.</span>
         <Link to="/leave">View all requests ›</Link>
       </div>
-    </section>
-    </>
+    </DashboardAccordion>
   );
 }

@@ -11,15 +11,26 @@ function localTime(value) {
     : "";
 }
 
-export default function AnnouncementFeedCard({ announcements, loading, error }) {
-  const latestAnnouncements = selectDashboardAnnouncements(announcements || []);
+export default function AnnouncementFeedCard({
+  announcements,
+  loading,
+  error,
+  embedded = false,
+  showAll = false,
+  showAllPriorities = false,
+}) {
+  const latestAnnouncements = showAll
+    ? (announcements || [])
+    : selectDashboardAnnouncements(announcements || []);
 
   return (
-    <div className="card announcement-feed-card">
-      <div className="card-title-row">
-        <h3>Announcements</h3>
-        <Link to="/announcements" className="btn btn-outline btn-sm">View All</Link>
-      </div>
+    <div className={embedded ? "announcement-feed-embedded" : "card announcement-feed-card"}>
+      {!embedded && (
+        <div className="card-title-row">
+          <h3>Announcements</h3>
+          <Link to="/announcements" className="btn btn-outline btn-sm">View All</Link>
+        </div>
+      )}
       {loading ? (
         <div className="muted" role="status">Loading announcements…</div>
       ) : error ? (
@@ -37,9 +48,9 @@ export default function AnnouncementFeedCard({ announcements, loading, error }) 
                   <strong>{announcement.title}</strong>
                 </div>
                 {announcement.kind === "poll" && <span className="poll-feed-badge">POLL</span>}
-                {announcement.kind !== "birthday" && announcement.priority !== "normal" && (
-                  <span className={`announcement-priority-badge ${announcement.priority}`}>
-                    {announcement.priority}
+                {announcement.kind !== "birthday" && (showAllPriorities || announcement.priority !== "normal") && (
+                  <span className={`announcement-priority-badge ${announcement.priority || "normal"}`}>
+                    {announcement.priority || "normal"}
                   </span>
                 )}
               </div>

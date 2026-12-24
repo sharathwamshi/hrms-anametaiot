@@ -734,6 +734,7 @@ export default function EmployeeDetailModal({ employeeId, onClose, onChanged }) 
             loading={leaveBalanceLoading}
             error={leaveBalanceError}
             showLink={false}
+            className="compact-leave-balances"
           />
 
         {emp.is_active && emp.role !== ROLES.CONTRACT_EMPLOYEE && (isAdmin || isOwnReport) && (

@@ -2753,30 +2753,34 @@ def download_payslip_pdf(payslip_id):
     if not _visible_to_actor(payslip, actor_id, role):
         return jsonify({"message": "You do not have permission to download this payslip."}), 403
     path = _stored_pdf_path(payslip.pdf_path)
-    refresh_pdf = _generated_pdf_needs_refresh(payslip)
-    if refresh_pdf or not path or not os.path.isfile(path):
-        if payslip.pdf_is_uploaded:
+    if payslip.status in PUBLISHED_STATUSES:
+        if not path or not os.path.isfile(path):
             return jsonify({"message": "Payslip PDF is unavailable."}), 404
-        generated_pdf_key = None
-        try:
-            _generate_record_pdf(payslip)
-            generated_pdf_key = payslip.pdf_path
-            path = _stored_pdf_path(generated_pdf_key)
-            if not path or not os.path.isfile(path):
-                raise OSError("Regenerated payslip PDF was not created.")
-            db.session.commit()
-        except (OSError, ValueError):
-            db.session.rollback()
-            if generated_pdf_key:
-                _remove_private_pdf(generated_pdf_key)
-            current_app.logger.exception("Missing payslip PDF could not be regenerated.")
-            return jsonify({"message": "Could not generate the payslip PDF."}), 500
-        except SQLAlchemyError:
-            db.session.rollback()
-            if generated_pdf_key:
-                _remove_private_pdf(generated_pdf_key)
-            current_app.logger.exception("Regenerated payslip PDF could not be saved.")
-            return jsonify({"message": "Could not save the regenerated payslip PDF."}), 500
+    else:
+        refresh_pdf = _generated_pdf_needs_refresh(payslip)
+        if refresh_pdf or not path or not os.path.isfile(path):
+            if payslip.pdf_is_uploaded:
+                return jsonify({"message": "Payslip PDF is unavailable."}), 404
+            generated_pdf_key = None
+            try:
+                _generate_record_pdf(payslip)
+                generated_pdf_key = payslip.pdf_path
+                path = _stored_pdf_path(generated_pdf_key)
+                if not path or not os.path.isfile(path):
+                    raise OSError("Regenerated payslip PDF was not created.")
+                db.session.commit()
+            except (OSError, ValueError):
+                db.session.rollback()
+                if generated_pdf_key:
+                    _remove_private_pdf(generated_pdf_key)
+                current_app.logger.exception("Missing payslip PDF could not be regenerated.")
+                return jsonify({"message": "Could not generate the payslip PDF."}), 500
+            except SQLAlchemyError:
+                db.session.rollback()
+                if generated_pdf_key:
+                    _remove_private_pdf(generated_pdf_key)
+                current_app.logger.exception("Regenerated payslip PDF could not be saved.")
+                return jsonify({"message": "Could not save the regenerated payslip PDF."}), 500
     download_name = secure_filename(
         f"{(payslip.employee_info or {}).get('employee_code', payslip.user_id)}_{payslip.year}_{payslip.month:02d}.pdf"
     )

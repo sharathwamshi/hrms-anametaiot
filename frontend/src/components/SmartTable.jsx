@@ -19,6 +19,7 @@ export { textOf };
  * Props (all optional):
  *   plain        — wrapping + export only, no search/sort/paging (editor tables with inputs)
  *   searchable   — default true      sortable — default true
+ *   searchAlways — show search even for five or fewer rows (default false)
  *   paginate     — default true      pageSize — default 25
  *   exportable   — default true      exportName — file name for downloads
  *   tableId      — key used to remember column choices
@@ -67,6 +68,7 @@ export default function SmartTable({
   children,
   plain = false,
   searchable = true,
+  searchAlways = false,
   sortable = true,
   paginate = true,
   pageSize: initialPageSize = 25,
@@ -278,7 +280,7 @@ export default function SmartTable({
   };
 
   const showToolbar = !plain || exportable;
-  const showSearch = doSearch && dataRows.length > 5;
+  const showSearch = doSearch && (searchAlways || dataRows.length > 5);
   const showPager = doPaginate && dataRows.length > 10;
   const hideableColumns = headers.map((h, i) => ({ h, i })).filter(({ h }) => h);
   const filteredNote = query && total !== dataRows.length ? ` (filtered from ${dataRows.length.toLocaleString("en-IN")})` : "";

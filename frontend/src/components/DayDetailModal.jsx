@@ -312,7 +312,10 @@ export default function DayDetailModal({ day, person, manager, onClose, onChange
           </div>
         )}
 
-        <div className="form-actions" style={{ marginTop: 18, flexWrap: "wrap" }}>
+        <div
+          className="form-actions attendance-day-detail-actions"
+          style={{ marginTop: 18, flexWrap: "wrap" }}
+        >
           <button className="btn btn-outline" onClick={onClose}>
             Close
           </button>

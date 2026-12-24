@@ -5,6 +5,7 @@ import AppLayout from "../components/AppLayout";
 import StatCard from "../components/StatCard";
 import Loader from "../components/Loader";
 import DashboardTopWidgets from "../components/DashboardTopWidgets";
+import DashboardHeader from "../components/DashboardHeader";
 import Badge from "../components/Badge";
 import CandidateDetailModal from "../components/CandidateDetailModal";
 import AttendanceDashboard from "../components/AttendanceDashboard";
@@ -84,9 +85,17 @@ export default function Dashboard() {
   }, [user.role]);
 
   return (
-    <AppLayout title={`Welcome, ${user.full_name.split(" ")[0]}`} subtitle="Here's what's happening today.">
+    <AppLayout
+      title={`Welcome, ${user.full_name.split(" ")[0]}`}
+      subtitle="Here's what's happening today."
+      hideTopbar
+      contentClassName="dashboard-page-content"
+    >
       {user.role === ROLES.CONTRACT_EMPLOYEE ? (
-        <ContractDashboard summary={summary} loading={loading} error={summaryError} />
+        <div className="dashboard-page-sections">
+          <DashboardHeader user={user} shiftLabel="Attendance not applicable to contract roles" />
+          <ContractDashboard summary={summary} loading={loading} error={summaryError} userId={user.id} />
+        </div>
       ) : attendanceDashboardRole ? (
         <>
           <AttendanceDashboard
@@ -95,12 +104,13 @@ export default function Dashboard() {
             summary={summary}
             summaryLoading={loading}
             summaryError={summaryError}
-            pendingRequests={user.role === ROLES.MANAGER && <DashboardPendingRequests />}
+            pendingRequests={user.role === ROLES.MANAGER && <DashboardPendingRequests userId={user.id} showNotifications />}
           />
         </>
       ) : (
-        <>
-          <DashboardTopWidgets summary={summary} loading={loading} error={summaryError} />
+        <div className="dashboard-page-sections">
+          <DashboardHeader user={user} />
+          <DashboardTopWidgets summary={summary} loading={loading} error={summaryError} userId={user.id} />
           {loading ? (
             <Loader />
           ) : !summary ? (
@@ -125,7 +135,7 @@ export default function Dashboard() {
               {user.role === ROLES.HR_RECRUITER && <RecruiterPanel summary={summary} />}
             </>
           )}
-        </>
+        </div>
       )}
     </AppLayout>
   );
