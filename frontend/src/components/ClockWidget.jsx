@@ -7,6 +7,14 @@ import { getBrowserLocation, mapsUrl } from "../utils/geo";
 import { parseUtc } from "../utils/datetime";
 import { fmtTime, fmtHours, arrivalLabel, placeLabel, formatCompanyTime, setCompanyTimezone } from "../utils/attendanceTime";
 
+const istClockFormatter = new Intl.DateTimeFormat("en-IN", {
+  timeZone: "Asia/Kolkata",
+  hour: "numeric",
+  minute: "2-digit",
+  second: "2-digit",
+  hour12: true,
+});
+
 const formatElapsedHours = (session, now) => {
   if (!session?.clock_in) return "00:00:00 Hrs";
 
@@ -74,6 +82,8 @@ export default function ClockWidget({
   const clockOutDialogRef = useRef(null);
   const punchInFlight = useRef(false);
   const isFloating = presentation === "floating";
+  const isEmployeeDashboard = presentation === "employee-dashboard";
+  const isDashboard = isEmployeeDashboard || presentation === "dashboard";
 
   const loadWorkLocations = async () => {
     setWorkLocationsLoading(true);
@@ -191,9 +201,11 @@ export default function ClockWidget({
 
   if (!hasClockInOut) {
     return (
-      <div className="card clock-widget">
+      <div className={`card clock-widget${isDashboard ? " clock-widget-dashboard" : ""}`}>
         <div>
-          <div className="label" style={{ marginBottom: 4 }}>Attendance</div>
+          <div className="label" style={{ marginBottom: 4 }}>
+            {isDashboard ? "Today's Attendance" : "Attendance"}
+          </div>
           <div className="muted" style={{ fontSize: 13.5 }}>
             Contract employees track hours via timesheets — clock in/out isn't applicable to your role.
           </div>
@@ -395,8 +407,38 @@ export default function ClockWidget({
     ok: { background: "var(--color-success-100)", color: "#067647" },
   };
 
+  const clockActions = (
+    <>
+      {(!isFloating || (!attendanceLoading && !attendanceLoadError)) && !record?.clock_in && (
+        <button className="btn btn-success" disabled={busy} onClick={openClockIn}>
+          {busy ? "Please wait…" : "Clock In"}
+        </button>
+      )}
+      {(!isFloating || (!attendanceLoading && !attendanceLoadError)) && clockedIn && (
+        <button className="btn btn-danger" disabled={busy || (isFloating && attendanceLoading)} onClick={openClockOut}>
+          {busy ? "Please wait…" : "Clock Out"}
+        </button>
+      )}
+      {(!isFloating || (!attendanceLoading && !attendanceLoadError)) && canCheckInAgain && !reentering && (
+        <button className={isFloating ? "btn btn-success" : "btn btn-outline"} onClick={() => setReentering(true)}>
+          Check in again
+        </button>
+      )}
+      {(!isFloating || (!attendanceLoading && !attendanceLoadError)) && canCheckInAgain && reentering && (
+        <>
+          <button className="btn btn-success" disabled={busy} onClick={openClockIn}>
+            {busy ? "Please wait…" : "Check In"}
+          </button>
+          <button className="btn btn-outline" onClick={() => { setReentering(false); setReason(""); setError(""); }}>
+            Cancel
+          </button>
+        </>
+      )}
+    </>
+  );
+
   return (
-    <div className={isFloating ? "quick-attendance" : "card clock-widget"}>
+    <div className={isFloating ? "quick-attendance" : `card clock-widget${isDashboard ? " clock-widget-dashboard" : ""}`}>
       {isFloating && minimized ? (
         <button
           type="button"
@@ -426,9 +468,17 @@ export default function ClockWidget({
               </button>
             </div>
           )}
-          <div className={isFloating ? "quick-attendance-body" : ""}>
+          <div className={isFloating ? "quick-attendance-body" : isDashboard ? "dashboard-clock-content" : ""}>
             <div style={{ minWidth: 0, flex: 1 }}>
-              {!isFloating && <div className="label" style={{ marginBottom: 4 }}>Today's Attendance</div>}
+              {!isFloating && (
+                isDashboard ? (
+                  <div className="dashboard-clock-topline">
+                    <div className="label" style={{ marginBottom: 0 }}>Today's Attendance</div>
+                  </div>
+                ) : (
+                  <div className="label" style={{ marginBottom: 4 }}>Today's Attendance</div>
+                )
+              )}
               {isFloating && (
                 <div className="quick-attendance-status" role="status">
                   {attendanceLoading
@@ -443,7 +493,11 @@ export default function ClockWidget({
                 </div>
               )}
               <div className={isFloating ? "time quick-attendance-time" : "time"}>
-                {isFloating ? formatElapsedHours(timerSession, now) : formatCompanyTime(now, true)}
+                {isFloating
+                  ? formatElapsedHours(timerSession, now)
+                  : isEmployeeDashboard
+                    ? `${istClockFormatter.format(now)} IST`
+                    : formatCompanyTime(now, true)}
               </div>
               {attendanceLoadError && isFloating && (
                 <div className="quick-attendance-error" role="alert">
@@ -467,52 +521,84 @@ export default function ClockWidget({
                 </div>
               )}
               {!isFloating && sessions.length > 0 && (
-          <div style={{ fontSize: 12.5, marginTop: 8 }}>
-            {sessions.map((x) => {
-              const place = placeLabel(x.clock_out ? x.clock_out_within_geofence : x.clock_in_within_geofence);
-              return (
-                <div key={x.session_no} className="muted" style={{ marginBottom: 2 }}>
-                  <strong style={{ color: "var(--color-text)" }}>{sessions.length > 1 ? `Session ${x.session_no}: ` : "In: "}</strong>
-                  {fmtTime(x.clock_in)}{x.clock_out ? <> &ndash; {fmtTime(x.clock_out)}</> : " (now)"}
-                  {x.work_location_name && <span className="att-chip" style={{ marginLeft: 8 }}>{x.work_location_name}</span>}
-                  {x.wfh_reason && <span className="att-chip" style={{ marginLeft: 8 }}>WFH reason: {x.wfh_reason}{x.wfh_reason_explanation ? ` — ${x.wfh_reason_explanation}` : ""}</span>}
-                  {place.cls && <span className={`att-chip ${place.cls}`} style={{ marginLeft: 8 }}>{place.text}</span>}
-                  {x.clock_in_lat != null && <a href={mapsUrl(x.clock_in_lat, x.clock_in_lng)} target="_blank" rel="noreferrer" style={{ marginLeft: 8 }}>map</a>}
-                  {x.reentry_reason ? <> &middot; <em>{x.reentry_reason}</em></> : null}
-                </div>
-              );
-            })}
-            {record.check_in_status && <div className={`att-chip ${record.check_in_status === "late" ? "red" : "green"}`} style={{ marginTop: 5 }}>{arrivalLabel(record.check_in_status)}</div>}
-            {record.total_hours > 0 && <div className="muted">Worked so far: <strong>{fmtHours(record.total_hours)}</strong>{record.away_minutes > 0 ? ` · away ${record.away_minutes} min` : ""}</div>}
-          </div>
-        )}
+                isDashboard ? (
+                  <div className="dashboard-clock-details">
+                    {sessions.map((session) => {
+                      const place = placeLabel(session.clock_out ? session.clock_out_within_geofence : session.clock_in_within_geofence);
+                      const sessionLocation = workLocations.find((location) => String(location.id) === String(session.work_location_id));
+                      const isWfhSession = Boolean(session.wfh_reason || sessionLocation?.is_wfh);
+                      const workMode = isWfhSession
+                        ? "Work from home"
+                        : sessionLocation
+                          ? "Office"
+                          : "Not specified";
+                      const sessionStatus = session.clock_out ? "Clocked out" : "Present";
+                      return (
+                        <div className="dashboard-clock-session" key={session.session_no}>
+                          <span><strong>Clock-in:</strong> {fmtTime(session.clock_in)}</span>
+                          {session.clock_out && <span><strong>Clock-out:</strong> {fmtTime(session.clock_out)}</span>}
+                          {session.work_location_name && !isWfhSession && (
+                            <span><strong>Office location:</strong> {session.work_location_name}</span>
+                          )}
+                          {session.work_location_name && isWfhSession && (
+                            <span><strong>Work location:</strong> {session.work_location_name}</span>
+                          )}
+                          <span><strong>Work mode:</strong> {workMode}</span>
+                          {session.wfh_reason && (
+                            <span><strong>WFH reason:</strong> {session.wfh_reason}{session.wfh_reason_explanation ? ` — ${session.wfh_reason_explanation}` : ""}</span>
+                          )}
+                          <span>
+                            <strong>Attendance status:</strong>{" "}
+                            <span className={`dashboard-status ${sessionStatus === "Present" ? "present" : "neutral"}`}>
+                              {sessionStatus}
+                            </span>
+                          </span>
+                          {place.text && <span><strong>Location status:</strong> {place.text}</span>}
+                          {session.clock_in_lat != null && (
+                            <a href={mapsUrl(session.clock_in_lat, session.clock_in_lng)} target="_blank" rel="noreferrer">Map</a>
+                          )}
+                          {session.reentry_reason && <span><strong>Re-entry reason:</strong> {session.reentry_reason}</span>}
+                        </div>
+                      );
+                    })}
+                    {record.check_in_status && <div className={`att-chip ${record.check_in_status === "late" ? "red" : "green"}`}>{arrivalLabel(record.check_in_status)}</div>}
+                    {record.total_hours > 0 && <div className="muted">Worked so far: <strong>{fmtHours(record.total_hours)}</strong>{record.away_minutes > 0 ? ` · away ${record.away_minutes} min` : ""}</div>}
+                  </div>
+                ) : (
+                  <div style={{ fontSize: 12.5, marginTop: 8 }}>
+                    {sessions.map((x) => {
+                      const place = placeLabel(x.clock_out ? x.clock_out_within_geofence : x.clock_in_within_geofence);
+                      return (
+                        <div key={x.session_no} className="muted" style={{ marginBottom: 2 }}>
+                          <strong style={{ color: "var(--color-text)" }}>{sessions.length > 1 ? `Session ${x.session_no}: ` : "In: "}</strong>
+                          {fmtTime(x.clock_in)}{x.clock_out ? <> &ndash; {fmtTime(x.clock_out)}</> : " (now)"}
+                          {x.work_location_name && <span className="att-chip" style={{ marginLeft: 8 }}>{x.work_location_name}</span>}
+                          {x.wfh_reason && <span className="att-chip" style={{ marginLeft: 8 }}>WFH reason: {x.wfh_reason}{x.wfh_reason_explanation ? ` — ${x.wfh_reason_explanation}` : ""}</span>}
+                          {place.cls && <span className={`att-chip ${place.cls}`} style={{ marginLeft: 8 }}>{place.text}</span>}
+                          {x.clock_in_lat != null && <a href={mapsUrl(x.clock_in_lat, x.clock_in_lng)} target="_blank" rel="noreferrer" style={{ marginLeft: 8 }}>map</a>}
+                          {x.reentry_reason ? <> &middot; <em>{x.reentry_reason}</em></> : null}
+                        </div>
+                      );
+                    })}
+                    {record.check_in_status && <div className={`att-chip ${record.check_in_status === "late" ? "red" : "green"}`} style={{ marginTop: 5 }}>{arrivalLabel(record.check_in_status)}</div>}
+                    {record.total_hours > 0 && <div className="muted">Worked so far: <strong>{fmtHours(record.total_hours)}</strong>{record.away_minutes > 0 ? ` · away ${record.away_minutes} min` : ""}</div>}
+                  </div>
+                )
+              )}
               {!isFloating && canCheckInAgain && !reentering && (
                 <div className="muted" style={{ fontSize: 12.5, marginTop: 8 }}>
                   Clocked out{lastSession?.clock_out ? ` at ${fmtTime(lastSession.clock_out)}` : ""}. Clocked out by mistake, or coming back? You can check in again — with a reason your manager can see.
                 </div>
               )}
             </div>
-            <div className={isFloating ? "quick-attendance-actions" : "clock-widget-actions"}>
-              {(!isFloating || (!attendanceLoading && !attendanceLoadError)) && !record?.clock_in && (
-          <button className="btn btn-success" disabled={busy} onClick={openClockIn}>
-            {busy ? "Please wait…" : "Clock In"}
-          </button>
-        )}
-              {(!isFloating || (!attendanceLoading && !attendanceLoadError)) && clockedIn && (
-          <button className="btn btn-danger" disabled={busy || (isFloating && attendanceLoading)} onClick={openClockOut}>
-            {busy ? "Please wait…" : "Clock Out"}
-          </button>
-        )}
-              {(!isFloating || (!attendanceLoading && !attendanceLoadError)) && canCheckInAgain && !reentering && (
-          <button className={isFloating ? "btn btn-success" : "btn btn-outline"} onClick={() => setReentering(true)}>Check in again</button>
-        )}
-              {(!isFloating || (!attendanceLoading && !attendanceLoadError)) && canCheckInAgain && reentering && (
-          <>
-            <button className="btn btn-success" disabled={busy} onClick={openClockIn}>{busy ? "Please wait…" : "Check In"}</button>
-            <button className="btn btn-outline" style={{ marginLeft: 6 }} onClick={() => { setReentering(false); setReason(""); setError(""); }}>Cancel</button>
-          </>
-        )}
-            </div>
+            {isDashboard && (
+              <div className="clock-widget-actions dashboard-clock-actions">{clockActions}</div>
+            )}
+            {!isDashboard && (
+              <div className={isFloating ? "quick-attendance-actions" : "clock-widget-actions"}>
+                {clockActions}
+              </div>
+            )}
           </div>
         </>
       )}

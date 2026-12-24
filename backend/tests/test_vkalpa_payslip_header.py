@@ -5,8 +5,10 @@ import pdfplumber
 
 from app import create_app
 from app.extensions import db
-from app.models import Payslip, User
-from app.roles import EMPLOYEE, FINANCE_ACCOUNTS
+from app.models import (
+    Payslip, SalaryStructure, SalaryTemplate, User,
+)
+from app.roles import CONTRACT_EMPLOYEE, EMPLOYEE, FINANCE_ACCOUNTS
 from app.utils.reference_payslip_pdf import generate_reference_payslip_pdf
 from app.utils.payslip_templates import default_company_template
 from config import Config
@@ -348,6 +350,263 @@ def test_existing_generated_vkalpa_pdf_is_refreshed(tmp_path):
                 assert "FOR THE MONTH OF DECEMBER" in text
                 assert "01 Dec 2026 - 31 Dec 2026" in text
                 assert "01-12-26 to 31-12-26" in text
+        finally:
+            db.session.remove()
+            db.drop_all()
+
+
+def test_published_generated_pdf_is_not_refreshed_or_recreated(tmp_path):
+    class TestConfig(Config):
+        SQLALCHEMY_DATABASE_URI = "sqlite:///:memory:"
+        SQLALCHEMY_TRACK_MODIFICATIONS = False
+        TESTING = True
+        JWT_SECRET_KEY = "test-jwt-secret-key-for-published-payslip"
+        PAYSLIP_FOLDER = str(tmp_path)
+
+    app = create_app(TestConfig)
+    with app.app_context():
+        db.create_all()
+        try:
+            employee = User(
+                employee_code="EMP-PUB",
+                full_name="Published Employee",
+                email="published@test.com",
+                role=EMPLOYEE,
+                company_name="Vkalpa Innovations",
+            )
+            employee.set_password("test-password")
+            db.session.add(employee)
+            db.session.flush()
+
+            old_pdf_key = "2026/12/published.pdf"
+            payslip = Payslip(
+                user_id=employee.id,
+                month=12,
+                year=2026,
+                status="published",
+                company_name="Vkalpa Innovations",
+                employee_info={"full_name": employee.full_name, "employee_code": employee.employee_code},
+                earnings=[],
+                deductions=[],
+                total_working_days=22,
+                total_paid_days=20,
+                days_present=20,
+                days_on_leave=0,
+                lop_days=2,
+                gross_earnings=0,
+                total_deductions=0,
+                net_pay=0,
+                pdf_path=old_pdf_key,
+                template_snapshot={
+                    **default_company_template("Vkalpa Innovations"),
+                    "_reference_pdf_render_version": "reference-pdf-v10",
+                    "_employer_pf_display_version": "percentage-v1",
+                    "_pdf_renderer_version": "header-v1",
+                },
+            )
+            db.session.add(payslip)
+            db.session.commit()
+
+            original = io.BytesIO()
+            generate_reference_payslip_pdf(
+                original,
+                template=default_company_template("Vkalpa Innovations"),
+                employee_info={"full_name": employee.full_name, "employee_code": employee.employee_code},
+                month=12,
+                year=2026,
+                earnings=[],
+                deductions=[],
+                days_present=20,
+                days_on_leave=0,
+                lop_days=2,
+                total_working_days=22,
+                total_paid_days=20,
+                gross_earnings=0,
+                total_deductions=0,
+                net_pay=0,
+            )
+            pdf_path = tmp_path / old_pdf_key
+            pdf_path.parent.mkdir(parents=True, exist_ok=True)
+            original_pdf = original.getvalue()
+            pdf_path.write_bytes(original_pdf)
+            original_snapshot = dict(payslip.template_snapshot)
+
+            client = app.test_client()
+            login = client.post(
+                "/api/auth/login",
+                json={"email": employee.email, "password": "test-password"},
+            )
+            assert login.status_code == 200
+            headers = {"Authorization": f"Bearer {login.get_json()['access_token']}"}
+            response = client.get(
+                f"/api/payroll/payslips/{payslip.id}/pdf?inline=1",
+                headers=headers,
+            )
+
+            unchanged = db.session.get(Payslip, payslip.id)
+            assert response.status_code == 200
+            assert response.data == original_pdf
+            assert unchanged.pdf_path == old_pdf_key
+            assert unchanged.template_snapshot == original_snapshot
+            response.close()
+
+            pdf_path.unlink()
+            missing = client.get(
+                f"/api/payroll/payslips/{payslip.id}/pdf?inline=1",
+                headers=headers,
+            )
+            unchanged = db.session.get(Payslip, payslip.id)
+            assert missing.status_code == 404
+            assert unchanged.pdf_path == old_pdf_key
+            assert unchanged.template_snapshot == original_snapshot
+            assert not pdf_path.exists()
+        finally:
+            db.session.remove()
+            db.drop_all()
+
+
+def test_contract_payroll_generates_and_downloads_all_company_templates(tmp_path):
+    companies = ("Ana Meta IoT", "Acknowledger First Pvt Ltd", "Vkalpa Innovations")
+
+    class TestConfig(Config):
+        SQLALCHEMY_DATABASE_URI = "sqlite:///:memory:"
+        SQLALCHEMY_TRACK_MODIFICATIONS = False
+        TESTING = True
+        JWT_SECRET_KEY = "test-jwt-secret-key-for-contract-payslips"
+        PAYSLIP_FOLDER = str(tmp_path)
+
+    app = create_app(TestConfig)
+    with app.app_context():
+        db.create_all()
+        try:
+            finance = User(
+                employee_code="FIN-CT",
+                full_name="Contract Payroll Finance",
+                email="contract-finance@test.com",
+                role=FINANCE_ACCOUNTS,
+                company_name=companies[0],
+            )
+            finance.set_password("test-password")
+            people = []
+            for index, company in enumerate(companies, start=1):
+                employee = User(
+                    employee_code=f"CT-{index:02d}",
+                    full_name=f"Contract Employee {index}",
+                    email=f"contract-{index}@test.com",
+                    role=CONTRACT_EMPLOYEE,
+                    company_name=company,
+                )
+                employee.set_password("test-password")
+                template = SalaryTemplate(
+                    name=f"{company} Contract Salary",
+                    company_name=company,
+                )
+                db.session.add_all([employee, template])
+                db.session.flush()
+                db.session.add(SalaryStructure(
+                    user_id=employee.id,
+                    salary_template_id=template.id,
+                    annual_ctc=360000,
+                ))
+                people.append(employee)
+
+            db.session.add(finance)
+            db.session.commit()
+
+            client = app.test_client()
+            finance_login = client.post(
+                "/api/auth/login",
+                json={"email": finance.email, "password": "test-password"},
+            )
+            assert finance_login.status_code == 200
+            finance_headers = {
+                "Authorization": f"Bearer {finance_login.get_json()['access_token']}",
+            }
+            for employee in people:
+                saved = client.put(
+                    "/api/payroll/contract/days",
+                    headers=finance_headers,
+                    json={
+                        "month": 11,
+                        "year": 2026,
+                        "rows": [{
+                            "user_id": employee.id,
+                            "working_days": 22,
+                            "days_worked": 20,
+                            "paid_days": 20,
+                            "lop_days": 2,
+                        }],
+                    },
+                )
+                assert saved.status_code == 200
+
+            generated = client.post(
+                "/api/payroll/contract/generate",
+                headers=finance_headers,
+                json={
+                    "month": 11,
+                    "year": 2026,
+                    "user_ids": [employee.id for employee in people],
+                },
+            )
+            assert generated.status_code == 200
+            assert len(generated.get_json()["generated"]) == len(companies)
+
+            payslips = [
+                Payslip.query.filter_by(user_id=employee.id, month=11, year=2026).one()
+                for employee in people
+            ]
+            expected_layouts = {
+                "Ana Meta IoT": "ana_meta_iot",
+                "Acknowledger First Pvt Ltd": "acknowledger_first",
+                "Vkalpa Innovations": "vkalpa_innovations",
+            }
+            for employee, payslip in zip(people, payslips):
+                assert payslip.status == "draft"
+                assert payslip.template_snapshot["layout_key"] == expected_layouts[employee.company_name]
+                path = tmp_path.joinpath(*payslip.pdf_path.split("/"))
+                assert path.is_file()
+                with pdfplumber.open(path) as document:
+                    page = document.pages[0]
+                    text = page.extract_text() or ""
+                    assert employee.full_name in text
+                    assert "Payroll Cycle" in text
+                    assert "01-11-26 to 30-11-26" in text
+                    assert ("Absent" in text)  # The entered LOP value is included in the rendered deductions.
+                    if employee.company_name == "Vkalpa Innovations":
+                        assert len(page.images) == 1
+
+            published = client.post(
+                "/api/payroll/contract/publish",
+                headers=finance_headers,
+                json={"payslip_ids": [payslip.id for payslip in payslips]},
+            )
+            assert published.status_code == 200
+            assert len(published.get_json()["published"]) == len(companies)
+
+            employee_headers = []
+            for employee in people:
+                login = client.post(
+                    "/api/auth/login",
+                    json={"email": employee.email, "password": "test-password"},
+                )
+                assert login.status_code == 200
+                employee_headers.append({
+                    "Authorization": f"Bearer {login.get_json()['access_token']}",
+                })
+            for index, (payslip, headers) in enumerate(zip(payslips, employee_headers)):
+                own_pdf = client.get(
+                    f"/api/payroll/payslips/{payslip.id}/pdf?inline=1",
+                    headers=headers,
+                )
+                assert own_pdf.status_code == 200
+                assert own_pdf.data.startswith(b"%PDF")
+                own_pdf.close()
+                other_pdf = client.get(
+                    f"/api/payroll/payslips/{payslips[(index + 1) % len(payslips)].id}/pdf?inline=1",
+                    headers=headers,
+                )
+                assert other_pdf.status_code == 403
         finally:
             db.session.remove()
             db.drop_all()

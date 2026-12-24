@@ -635,9 +635,9 @@ export default function Resignation() {
                         <span>Resignation date</span>
                         <input value={today} readOnly aria-readonly="true" />
                       </label>
-                      <fieldset className="form-field">
+                      <fieldset className="form-field resignation-exit-choice">
                         <legend>Choose exactly one exit option</legend>
-                        <label>
+                        <label className="resignation-exit-option">
                           <input
                             type="radio"
                             name="exit_choice"
@@ -649,7 +649,7 @@ export default function Resignation() {
                           />
                           <span>Serve Full Notice Period</span>
                         </label>
-                        <label>
+                        <label className="resignation-exit-option">
                           <input
                             type="radio"
                             name="exit_choice"
@@ -695,9 +695,9 @@ export default function Resignation() {
               </div>
             )}
             {(tab === "history" || tab === "organization") && (
-              <section className="card">
+              <section className="card resignation-history-card">
                 <h3>{showingOrganizationHistory ? "Organization resignation history" : "Resignation history"}</h3>
-                {historyRows.length === 0 ? <p className="muted">No resignation requests are available.</p> : (
+                {historyRows.length === 0 ? <p className="muted resignation-empty-message">No resignation requests are available.</p> : (
                   <div className="table-wrap">
                     <SmartTable className="data-table resignation-table">
                       <thead><tr>{showingOrganizationHistory && <th>Employee</th>}<th>Resignation date</th><th>Proposed last day</th><th>Approved last day</th><th>Notice</th><th>Status</th></tr></thead>
@@ -717,9 +717,9 @@ export default function Resignation() {
               </section>
             )}
             {tab === "approvals" && (
-              <section className="card">
+              <section className="card resignation-assigned-card">
                 <div className="card-title-row"><h3>Assigned resignation requests</h3><span className="chip orange">{queue.length} pending</span></div>
-                {queue.length === 0 ? <p className="muted">There are no resignation requests assigned to you.</p> : (
+                {queue.length === 0 ? <p className="muted resignation-empty-message">There are no resignation requests assigned to you.</p> : (
                   <div className="table-wrap">
                     <SmartTable className="data-table resignation-table">
                       <thead><tr><th>Employee</th><th>Company / Department</th><th>Resignation date</th><th>Proposed last day</th><th>Reason</th><th>Approval stage</th><th>Status</th><th>Action</th></tr></thead>

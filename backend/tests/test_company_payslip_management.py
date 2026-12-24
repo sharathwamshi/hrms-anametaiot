@@ -191,6 +191,7 @@ with app.app_context():
         and inline_pdf_response.data.startswith(b"%PDF")
         and os.path.isfile(regenerated_pdf),
     )
+    inline_pdf_response.close()
     downloaded_pdf_response = client.get(
         f"/api/payroll/payslips/{payslip_id}/pdf", headers=finance_headers,
     )
@@ -199,6 +200,7 @@ with app.app_context():
         downloaded_pdf_response.status_code == 200
         and "attachment" in downloaded_pdf_response.headers.get("Content-Disposition", ""),
     )
+    downloaded_pdf_response.close()
 
     negative_amount = {
         **initial,
@@ -352,6 +354,7 @@ with app.app_context():
     ).get_json() == [response.get_json()[0]])
     response = client.get(f"/api/payroll/payslips/{payslip_id}/pdf", headers=employee_headers)
     check("employee downloads their published PDF", response.status_code == 200 and response.data == uploaded_bytes)
+    response.close()
     check("public uploads route does not expose payslips", client.get(f"/static/uploads/{uploaded['pdf_path']}").status_code == 404)
     check("employee cannot remove an uploaded PDF", client.delete(
         f"/api/payroll/payslips/{payslip_id}/pdf", headers=employee_headers,
@@ -372,9 +375,11 @@ with app.app_context():
     check("Finance can remove an uploaded PDF", remove_response.status_code == 200 and not removed["pdf_is_uploaded"])
     check("removing uploaded PDF restores the generated payslip", removed["pdf_path"] != replacement["pdf_path"] and os.path.isfile(os.path.join(TestConfig.PAYSLIP_FOLDER, removed["pdf_path"])))
     check("removed uploaded PDF is deleted from private storage", not os.path.exists(replacement_path))
-    check("employee downloads generated PDF after uploaded PDF removal", client.get(
+    generated_download = client.get(
         f"/api/payroll/payslips/{payslip_id}/pdf", headers=employee_headers,
-    ).status_code == 200)
+    )
+    check("employee downloads generated PDF after uploaded PDF removal", generated_download.status_code == 200)
+    generated_download.close()
     check("employee cannot edit their published payslip", client.put(
         f"/api/payroll/payslips/{payslip_id}", headers=employee_headers, json=edit_payload,
     ).status_code == 403)
