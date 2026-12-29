@@ -786,7 +786,13 @@ def _generate_record_pdf(payslip):
     payslip.pdf_filename = f"Payslip_{payslip.year}_{payslip.month:02d}.pdf"
 
 
-def _apply_payslip_payload(payslip, payload, user):
+def _apply_payslip_payload(
+    payslip,
+    payload,
+    user,
+    *,
+    use_template_deduction_visibility=False,
+):
     month, year = _validate_period(payload)
     requested_company = payload.get("company_name")
     if requested_company not in COMPANIES:
@@ -900,10 +906,13 @@ def _apply_payslip_payload(payslip, payload, user):
     if salary_component_percentages:
         employee_info["salary_component_percentages"] = salary_component_percentages
     salary_template = _effective_salary_template(structure)
+    deduction_visibility = (
+        getattr(salary_template, "deduction_visibility", None)
+        if use_template_deduction_visibility or not payslip.id
+        else previous_deduction_visibility
+    )
     employee_info["deduction_visibility"] = normalize_deduction_visibility(
-        previous_deduction_visibility
-        if payslip.id
-        else getattr(salary_template, "deduction_visibility", None)
+        deduction_visibility
     )
     payslip.employee_info = employee_info
     if not payslip.template_snapshot:
@@ -2186,7 +2195,12 @@ def publish_employee_salary_structure(user_id):
                             year,
                             attendance=attendance,
                         )
-                        _apply_payslip_payload(payslip, preview, employee)
+                        _apply_payslip_payload(
+                            payslip,
+                            preview,
+                            employee,
+                            use_template_deduction_visibility=True,
+                        )
                         payslip.generated_by = actor_id
                         payslip.generated_at = datetime.utcnow()
                         payslip.updated_by = actor_id

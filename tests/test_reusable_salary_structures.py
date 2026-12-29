@@ -1054,6 +1054,14 @@ with app.app_context():
         **all_enabled,
         "bonus": {"enabled": True, "amount": 6500},
     }
+    edited_deduction_visibility = {
+        "employee_pf": False,
+        "insurance": True,
+        "professional_tax": True,
+        "tds": True,
+        "employer_pf": True,
+        "absent": True,
+    }
     edited_template = client.put(
         f"/api/payroll/templates/{optional_template_id}",
         headers=finance_headers,
@@ -1065,6 +1073,7 @@ with app.app_context():
             "professional_tax_flat": 300,
             "tds_flat": 250,
             "optional_earnings": edited_template_earnings,
+            "deduction_visibility": edited_deduction_visibility,
         },
     )
     assert edited_template.status_code == 200, edited_template.get_json()
@@ -1098,6 +1107,19 @@ with app.app_context():
         assert refreshed_payslip.net_pay == (
             refreshed_payslip.gross_earnings - refreshed_payslip.total_deductions
         )
+        assert refreshed_payslip.employee_info["deduction_visibility"] == edited_deduction_visibility
+        deduction_preview = client.get(
+            f"/api/payroll/templates/{optional_template_id}/employees/{refreshed_employee.id}/preview",
+            headers=finance_headers,
+            query_string={"month": 8, "year": 2026},
+        )
+        assert deduction_preview.status_code == 200, deduction_preview.get_json()
+        preview_deduction_names = {
+            row["name"] for row in deduction_preview.get_json()["components"]
+            if row["category"] == "deductions"
+        }
+        assert "Employee PF" not in preview_deduction_names
+        assert "Employer PF" in preview_deduction_names
         with pdfplumber.open(os.path.join(
             app.config["PAYSLIP_FOLDER"], refreshed_payslip.pdf_path,
         )) as pdf:
@@ -1105,6 +1127,45 @@ with app.app_context():
         assert "6,500.00" in refreshed_pdf_text
         assert "10,550.00" in refreshed_pdf_text
         assert "300.00" in refreshed_pdf_text
+        assert "Employee PF" not in refreshed_pdf_text
+        assert "Employer PF" in refreshed_pdf_text
+
+    reenabled_deduction_visibility = {
+        **edited_deduction_visibility,
+        "employee_pf": True,
+    }
+    restored_template = client.put(
+        f"/api/payroll/templates/{optional_template_id}",
+        headers=finance_headers,
+        json={
+            **structure_payload,
+            "name": "Optional Earnings Test",
+            "employee_pf_rate_pct": 10,
+            "employer_pf_rate_pct": 10,
+            "professional_tax_flat": 300,
+            "tds_flat": 250,
+            "optional_earnings": edited_template_earnings,
+            "deduction_visibility": reenabled_deduction_visibility,
+        },
+    )
+    assert restored_template.status_code == 200, restored_template.get_json()
+    for refreshed_employee, refreshed_payslip in (
+        (employee, regular_payslip),
+        (contract_employee, contract_payslip),
+    ):
+        refresh_response = client.post(
+            f"/api/payroll/people/{refreshed_employee.id}/salary-structure/publish",
+            headers=finance_headers,
+            json={"month": 8, "year": 2026},
+        )
+        assert refresh_response.status_code == 200, refresh_response.get_json()
+        db.session.refresh(refreshed_payslip)
+        assert refreshed_payslip.employee_info["deduction_visibility"] == reenabled_deduction_visibility
+        with pdfplumber.open(os.path.join(
+            app.config["PAYSLIP_FOLDER"], refreshed_payslip.pdf_path,
+        )) as pdf:
+            restored_pdf_text = "\n".join(page.extract_text() or "" for page in pdf.pages)
+        assert "Employee PF" in restored_pdf_text
 
     edited_earnings = [dict(row) for row in regular_payslip.earnings]
     next(row for row in edited_earnings if row["name"] == "Bonus")["amount"] = 7000
@@ -1134,6 +1195,33 @@ with app.app_context():
         edited_payslip_pdf_text = "\n".join(page.extract_text() or "" for page in pdf.pages)
     assert "7,000.00" in edited_payslip_pdf_text
     assert "400.00" in edited_payslip_pdf_text
+    assert "Employee PF" in edited_payslip_pdf_text
+
+    contract_edited_deductions = [dict(row) for row in contract_payslip.deductions]
+    next(row for row in contract_edited_deductions if row["name"] == "TDS")["amount"] = 450
+    contract_edit_response = client.put(
+        f"/api/payroll/payslips/{contract_payslip.id}",
+        headers=finance_headers,
+        json={
+            **contract_payslip.to_dict(),
+            "deductions": contract_edited_deductions,
+        },
+    )
+    assert contract_edit_response.status_code == 200, contract_edit_response.get_json()
+    db.session.refresh(contract_payslip)
+    assert next(row for row in contract_payslip.deductions if row["name"] == "TDS")["amount"] == 450
+    assert contract_payslip.net_pay == (
+        contract_payslip.gross_earnings - contract_payslip.total_deductions
+    )
+    contract_edited_pdf = client.get(
+        f"/api/payroll/payslips/{contract_payslip.id}/pdf",
+        headers=finance_headers,
+    )
+    assert contract_edited_pdf.status_code == 200
+    with pdfplumber.open(io.BytesIO(contract_edited_pdf.data)) as pdf:
+        contract_edited_pdf_text = "\n".join(page.extract_text() or "" for page in pdf.pages)
+    assert "450.00" in contract_edited_pdf_text
+    assert "Employee PF" in contract_edited_pdf_text
 
     contract_report = client.get(
         "/api/payroll/contract?month=8&year=2026",
