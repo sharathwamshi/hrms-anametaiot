@@ -76,13 +76,21 @@ def _draw_rupee(c, x, y, size, color):
     c.restoreState()
 
 
-def _draw_amount(c, right_x, y, value, *, size=8, color=colors.black, zero_as_dash=False):
+def _draw_amount(
+    c, right_x, y, value, *, size=8, color=colors.black, zero_as_dash=False,
+    show_rupee=True,
+):
     if zero_as_dash and float(value or 0) == 0:
         c.setFillColor(color)
         c.setFont(FONT_REGULAR, size)
         c.drawRightString(right_x, y, "-")
         return
     text = _inr(value)
+    if not show_rupee:
+        c.setFillColor(color)
+        c.setFont(FONT_REGULAR, size)
+        c.drawRightString(right_x, y, text)
+        return
     text_width = stringWidth(text, FONT_REGULAR, size)
     symbol_width = size * 0.82
     symbol_x = right_x - text_width - symbol_width - 3
@@ -196,11 +204,17 @@ def _component_table(
     c.setFillColor(column_text_color)
     c.setFont(FONT_BOLD, 9)
     c.drawCentredString(x + label_width / 2, data_top + 6, "Component")
-    c.drawCentredString(
-        x + label_width + value_width / 2,
-        data_top + 6,
-        "Amount",
+    heading_text = "Amount"
+    heading_size = 9
+    symbol_width = heading_size * 0.82
+    symbol_gap = 2
+    heading_width = stringWidth(heading_text, FONT_BOLD, heading_size)
+    heading_x = (
+        x + label_width + value_width / 2
+        - (symbol_width + symbol_gap + heading_width) / 2
     )
+    _draw_rupee(c, heading_x, data_top + 6, 6, column_text_color)
+    c.drawString(heading_x + symbol_width + symbol_gap, data_top + 6, heading_text)
     c.setStrokeColor(grid_color)
     c.setLineWidth(1.25)
     c.line(x + 1, data_top, x + width - 1, data_top)
@@ -246,6 +260,7 @@ def _component_table(
                 item.get("amount"),
                 size=9,
                 zero_as_dash=True,
+                show_rupee=False,
             )
         y = row_bottom
 
@@ -272,7 +287,15 @@ def _component_table(
         bottom + 8,
         "TOTAL EARNINGS" if title == "EARNINGS" else "TOTAL DEDUCTIONS",
     )
-    _draw_amount(c, x + width - 8, bottom + 8, total, size=10, color=primary if title == "EARNINGS" else accent)
+    _draw_amount(
+        c,
+        x + width - 8,
+        bottom + 8,
+        total,
+        size=10,
+        color=primary if title == "EARNINGS" else accent,
+        show_rupee=False,
+    )
 
     c.setStrokeColor(grid_color)
     c.setLineWidth(0.65)

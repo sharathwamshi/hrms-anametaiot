@@ -47,6 +47,7 @@ export default function Payroll() {
   const isSelfPayslipUser = isEmployee || user.role === ROLES.CONTRACT_EMPLOYEE;
   const canRunContractPayroll = CONTRACT_PAYROLL_ROLES.includes(user.role);
   const [tab, setTab] = useState(canManageSalaryStructures ? "structures" : "payslips");
+  const [contractPeriod, setContractPeriod] = useState(null);
   const [showCtcModal, setShowCtcModal] = useState(false);
   const [myPayslips, setMyPayslips] = useState([]);
   const [allPayslips, setAllPayslips] = useState([]);
@@ -155,14 +156,28 @@ export default function Payroll() {
               type="button"
               className={`btn ${tab === "contract" ? "btn-primary" : "btn-outline"}`}
               aria-pressed={tab === "contract"}
-              onClick={() => setTab(tab === "contract" ? (canManageSalaryStructures ? "structures" : "payslips") : "contract")}
+              onClick={() => {
+                if (tab === "contract") {
+                  setTab(canManageSalaryStructures ? "structures" : "payslips");
+                  setContractPeriod(null);
+                } else {
+                  setContractPeriod(null);
+                  setTab("contract");
+                }
+              }}
             >
               {tab === "contract" ? "Close Contract Payroll" : "Contract Payroll"}
             </button>
           )}
         </div>
       )}
-      {canRunContractPayroll && tab === "contract" && <ContractPayroll isManager={isManager} />}
+      {canRunContractPayroll && tab === "contract" && (
+        <ContractPayroll
+          isManager={isManager}
+          initialMonth={contractPeriod?.month}
+          initialYear={contractPeriod?.year}
+        />
+      )}
       {isManager && (
         <div className="payslip-editor-actions section-gap" role="tablist" aria-label="Payroll views">
           <button
@@ -399,6 +414,12 @@ export default function Payroll() {
           initialSection={location.state?.salaryStructureSection}
           initialPayslipMonth={location.state?.savedPayslipMonth}
           initialPayslipYear={location.state?.savedPayslipYear}
+          onOpenContractPayroll={canRunContractPayroll
+            ? (targetMonth, targetYear) => {
+              setContractPeriod({ month: targetMonth, year: targetYear });
+              setTab("contract");
+            }
+            : undefined}
         />
       )}
       {isAdmin && tab === "people" && (

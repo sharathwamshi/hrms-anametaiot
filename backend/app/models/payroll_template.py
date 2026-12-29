@@ -12,6 +12,31 @@ DEFAULT_DEDUCTION_VISIBILITY = {
     "absent": True,
 }
 
+OPTIONAL_EARNING_FIELDS = {
+    "bonus": "Bonus",
+    "incentives": "Incentives",
+    "last_month_arrears": "Last Month Arrears",
+}
+
+
+def normalize_optional_earnings(value):
+    source = value if isinstance(value, dict) else {}
+    normalized = {
+        key: {
+            "enabled": source.get(key, {}).get("enabled", False)
+            if isinstance(source.get(key), dict)
+            and isinstance(source.get(key, {}).get("enabled", False), bool)
+            else False,
+            "amount": source.get(key, {}).get("amount", 0)
+            if isinstance(source.get(key), dict)
+            else 0,
+        }
+        for key in OPTIONAL_EARNING_FIELDS
+    }
+    normalized["period_month"] = source.get("period_month")
+    normalized["period_year"] = source.get("period_year")
+    return normalized
+
 
 def normalize_deduction_visibility(value):
     if not isinstance(value, dict):
@@ -62,6 +87,7 @@ class SalaryTemplate(db.Model):
         nullable=True,
         default=lambda: dict(DEFAULT_DEDUCTION_VISIBILITY),
     )
+    optional_earnings = db.Column(JSON, nullable=True, default=dict)
     arrears_by_employee = db.Column(JSON, nullable=True, default=dict)
     arrears_employee_id = db.Column(db.Integer, db.ForeignKey("users.id"), nullable=True)
     arrears_description = db.Column(db.String(150), nullable=True)
@@ -105,6 +131,7 @@ class SalaryTemplate(db.Model):
             "insurance_months": self.insurance_months or [],
             "insurance_amounts": self.insurance_amounts or {},
             "deduction_visibility": normalize_deduction_visibility(self.deduction_visibility),
+            "optional_earnings": normalize_optional_earnings(self.optional_earnings),
             "arrears_by_employee": arrears_by_employee,
             "arrears_employee_id": self.arrears_employee_id,
             "arrears_description": self.arrears_description,

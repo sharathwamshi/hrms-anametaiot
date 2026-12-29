@@ -86,6 +86,11 @@ def test_all_company_layouts_use_shared_font_and_ana_meta_net_pay_layout():
             assert "monthly CTC" not in text
             assert "of Basic Salary" not in text
             assert "Payroll Cycle" in text
+            assert "20,833.33" in text
+            assert "41,666.66" in text
+            assert "5,200.00" in text
+            assert "36,466.66" in text
+            assert "₹" not in text
             assert "01-11-26 to 30-11-26" in text
             assert "From Date" not in text
             assert "To Date" not in text
@@ -340,7 +345,7 @@ def test_existing_generated_vkalpa_pdf_is_refreshed(tmp_path):
             assert response.status_code == 200
             assert response.data.startswith(b"%PDF")
             assert refreshed.pdf_path != old_pdf_key
-            assert refreshed.template_snapshot.get("_reference_pdf_render_version") == "reference-pdf-v11"
+            assert refreshed.template_snapshot.get("_reference_pdf_render_version") == "reference-pdf-v12"
             assert refreshed.template_snapshot.get("_employer_pf_display_version") == "amount-and-percentage-v2"
             assert refreshed.template_snapshot.get("_pdf_renderer_version")
             with pdfplumber.open(io.BytesIO(response.data)) as document:
