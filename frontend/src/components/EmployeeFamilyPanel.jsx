@@ -13,13 +13,24 @@ const EMPTY_MEMBER = {
   notes: "",
 };
 
-export default function EmployeeFamilyPanel({ employeeId, canEdit = true }) {
+function FamilyMembersIcon() {
+  return (
+    <svg className="my-profile-icon" aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round">
+      <path d="M16 20v-1.5a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4V20" />
+      <circle cx="9" cy="7" r="3.5" />
+      <path d="M16 4.2a3.5 3.5 0 0 1 0 6.7M18 14.5a4 4 0 0 1 4 4V20" />
+    </svg>
+  );
+}
+
+export default function EmployeeFamilyPanel({ employeeId, canEdit = true, profileView = false }) {
   const [members, setMembers] = useState([]);
   const [form, setForm] = useState(EMPTY_MEMBER);
   const [editingId, setEditingId] = useState(null);
   const [formOpen, setFormOpen] = useState(false);
   const [loading, setLoading] = useState(true);
   const [busy, setBusy] = useState(false);
+  const [removingId, setRemovingId] = useState(null);
   const [error, setError] = useState("");
   const [phoneError, setPhoneError] = useState("");
 
@@ -41,6 +52,7 @@ export default function EmployeeFamilyPanel({ employeeId, canEdit = true }) {
 
   const submit = async (event) => {
     event.preventDefault();
+    if (profileView && busy) return;
     setError("");
     if (!isValidFamilyPhone(form.phone) || phoneError) {
       setPhoneError(PHONE_ERROR);
@@ -69,12 +81,16 @@ export default function EmployeeFamilyPanel({ employeeId, canEdit = true }) {
 
   const remove = async (memberId) => {
     if (!window.confirm("Remove this family member?")) return;
+    if (profileView && removingId) return;
     setError("");
+    setRemovingId(memberId);
     try {
       await client.delete(`/profile/family/${memberId}`);
       await load();
     } catch (err) {
       setError(err?.response?.data?.message || "Could not remove this family member.");
+    } finally {
+      setRemovingId(null);
     }
   };
 
@@ -135,16 +151,59 @@ export default function EmployeeFamilyPanel({ employeeId, canEdit = true }) {
   };
 
   return (
-    <section className="card" aria-labelledby={`family-members-${employeeId || "me"}`}>
-      <div className="card-title-row">
-        <h3 id={`family-members-${employeeId || "me"}`}>Family Members</h3>
+    <section className={`card${profileView ? " my-profile-family-card" : ""}`} aria-labelledby={`family-members-${employeeId || "me"}`}>
+      <div className={`card-title-row${profileView ? " my-profile-panel-heading" : ""}`}>
+        <div>
+          <div className={profileView ? "my-profile-card-title" : ""}>
+            {profileView && <FamilyMembersIcon />}
+            <h3 id={`family-members-${employeeId || "me"}`}>Family Members</h3>
+          </div>
+          {profileView && <p className="muted my-profile-panel-description">Manage your family and emergency contact information.</p>}
+        </div>
         {canEdit && !formOpen && (
-          <button type="button" className="btn btn-sm btn-outline" onClick={addFamilyMember}>Add family member</button>
+          <button type="button" className={`btn btn-sm ${profileView ? "btn-primary" : "btn-outline"}`} onClick={addFamilyMember}>
+            {profileView ? "Add Family Member" : "Add family member"}
+          </button>
         )}
       </div>
       {error && <div className="login-error" role="alert">{error}</div>}
       {loading ? <p className="muted">Loading family information…</p> : members.length === 0 ? (
-        <p className="muted">No family members added.</p>
+        <div className={profileView ? "my-profile-empty-state" : ""}>
+          <p className="muted">No family members added.</p>
+        </div>
+      ) : profileView ? (
+        <div className="table-wrap my-profile-table-wrap">
+          <table className="data-table my-profile-table">
+            <thead>
+              <tr><th>#</th><th>Name</th><th>Relationship</th><th>Date of birth</th><th>Phone number</th>{canEdit && <th>Actions</th>}</tr>
+            </thead>
+            <tbody>
+              {members.map((member, index) => (
+                <tr key={member.id}>
+                  <td>{index + 1}</td>
+                  <td>
+                    <strong>{member.name}</strong>
+                    {member.is_emergency_contact && <span className="my-profile-emergency-tag">Emergency contact</span>}
+                    {member.notes && <div className="muted my-profile-family-note">{member.notes}</div>}
+                  </td>
+                  <td><span className="my-profile-relationship-badge">{member.relationship || "Not provided"}</span></td>
+                  <td>{member.date_of_birth || "Not provided"}</td>
+                  <td>{member.phone || "Not provided"}</td>
+                  {canEdit && (
+                    <td>
+                      <div className="my-profile-table-actions">
+                        <button type="button" className="btn btn-sm btn-outline" onClick={() => edit(member)}>Edit</button>
+                        <button type="button" className="btn btn-sm btn-outline" disabled={Boolean(removingId)} onClick={() => remove(member.id)}>
+                          {removingId === member.id ? "Removing…" : "Delete"}
+                        </button>
+                      </div>
+                    </td>
+                  )}
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
       ) : (
         <div style={{ display: "grid", gap: 8, marginBottom: canEdit ? 16 : 0 }}>
           {members.map((member) => (

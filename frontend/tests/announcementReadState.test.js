@@ -4,6 +4,7 @@ import {
   announcementReadKey,
   markAnnouncementsRead,
   setAnnouncementRead,
+  unreadAnnouncementBadgeLabel,
   unreadAnnouncements,
 } from "../src/utils/announcementReadState.js";
 
@@ -26,7 +27,22 @@ test("marking announcements read and unread updates unread results", () => {
   assert.equal(initial.size, 0);
 });
 
-test("viewing announcement history marks its announcements as read", () => {
+test("new authorized announcements increase unread count until individually marked read", () => {
+  const announcements = [{ kind: "official", id: 12 }];
+  const initial = new Set();
+  assert.equal(unreadAnnouncements(announcements, initial).length, 1);
+  assert.equal(unreadAnnouncements([...announcements, { kind: "official", id: 13 }], initial).length, 2);
+  assert.equal(unreadAnnouncements(announcements, setAnnouncementRead(initial, "official:12", true)).length, 0);
+});
+
+test("unread count badge caps display at 99+", () => {
+  assert.equal(unreadAnnouncementBadgeLabel(0), "");
+  assert.equal(unreadAnnouncementBadgeLabel(1), "1");
+  assert.equal(unreadAnnouncementBadgeLabel(99), "99");
+  assert.equal(unreadAnnouncementBadgeLabel(100), "99+");
+});
+
+test("explicit mark all action marks announcements read without mutating prior state", () => {
   const announcements = [
     { kind: "official", id: 12 },
     { kind: "poll", id: 13 },

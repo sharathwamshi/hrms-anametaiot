@@ -1,10 +1,24 @@
 import { useEffect, useRef, useState } from "react";
+import client from "../api/client";
+import { sortAnnouncementsByPublication } from "../utils/officialAnnouncements";
 import {
   announcementReadKey,
   markAnnouncementsRead,
   setAnnouncementRead,
+  unreadAnnouncementBadgeLabel,
   unreadAnnouncements,
 } from "../utils/announcementReadState";
+
+function mergeAnnouncementItems(...groups) {
+  const items = new Map();
+  for (const group of groups) {
+    for (const announcement of group || []) {
+      const key = announcementReadKey(announcement);
+      if (key) items.set(key, announcement);
+    }
+  }
+  return sortAnnouncementsByPublication([...items.values()]);
+}
 
 function storedAnnouncementReads(userId) {
   try {
@@ -34,20 +48,81 @@ function BellIcon() {
 
 export default function AnnouncementNotifications({ announcements, loading, error, userId, onOpen }) {
   const [open, setOpen] = useState(false);
-  const [readKeys, setReadKeys] = useState(() => storedAnnouncementReads(userId));
+  const [readState, setReadState] = useState(() => ({ userId, keys: storedAnnouncementReads(userId) }));
+  const [refreshedState, setRefreshedState] = useState(() => ({ userId, announcements: null }));
+  const [refreshError, setRefreshError] = useState("");
+  const [refreshing, setRefreshing] = useState(false);
   const menuRef = useRef(null);
-  const unread = unreadAnnouncements(announcements, readKeys);
+  const refreshNotificationsRef = useRef(null);
+  const readKeys = readState.userId === userId ? readState.keys : storedAnnouncementReads(userId);
+  const refreshedAnnouncements = refreshedState.userId === userId ? refreshedState.announcements : null;
+  const items = mergeAnnouncementItems(announcements, refreshedAnnouncements);
+  const unread = unreadAnnouncements(items, readKeys);
   const unreadKeys = new Set(unread.map(announcementReadKey));
+  const unreadBadgeLabel = unreadAnnouncementBadgeLabel(unread.length);
 
   useEffect(() => {
-    setReadKeys(storedAnnouncementReads(userId));
+    setReadState({ userId, keys: storedAnnouncementReads(userId) });
     setOpen(false);
   }, [userId]);
 
   useEffect(() => {
-    if (!open || loading || error) return;
-    setReadKeys((current) => markAnnouncementsRead(current, announcements));
-  }, [open, loading, error, announcements]);
+    let active = true;
+    let requestId = 0;
+    setRefreshedState({ userId, announcements: null });
+
+    const refreshNotifications = async () => {
+      const currentRequestId = ++requestId;
+      setRefreshing(true);
+      setRefreshError("");
+      try {
+        const [announcementResponse, pollResponse] = await Promise.all([
+          client.get("/announcements", { params: { scope: "visible" } }),
+          client.get("/polls", { params: { scope: "visible" } }),
+        ]);
+        if (!active || currentRequestId !== requestId) return;
+
+        const polls = (Array.isArray(pollResponse.data) ? pollResponse.data : [])
+          .filter((poll) => poll.status === "active")
+          .map((poll) => ({
+            ...poll,
+            kind: "poll",
+            message: poll.description?.trim() || "Share your response in the company poll.",
+            priority: "normal",
+            publish_at: poll.published_at || poll.created_at,
+            expires_at: poll.end_at,
+          }));
+        setRefreshedState({
+          userId,
+          announcements: mergeAnnouncementItems(
+            Array.isArray(announcementResponse.data) ? announcementResponse.data : [],
+            polls,
+          ),
+        });
+      } catch (refreshFailure) {
+        if (active && currentRequestId === requestId) {
+          setRefreshError(refreshFailure?.response?.data?.message || "Could not refresh announcement notifications.");
+        }
+      } finally {
+        if (active && currentRequestId === requestId) setRefreshing(false);
+      }
+    };
+
+    refreshNotificationsRef.current = refreshNotifications;
+    refreshNotifications();
+    const refreshWhenVisible = () => {
+      if (document.visibilityState === "visible") refreshNotifications();
+    };
+    const interval = window.setInterval(refreshWhenVisible, 60_000);
+    document.addEventListener("visibilitychange", refreshWhenVisible);
+    return () => {
+      active = false;
+      requestId += 1;
+      refreshNotificationsRef.current = null;
+      window.clearInterval(interval);
+      document.removeEventListener("visibilitychange", refreshWhenVisible);
+    };
+  }, [userId]);
 
   useEffect(() => {
     try {
@@ -75,10 +150,23 @@ export default function AnnouncementNotifications({ announcements, loading, erro
 
   const toggleRead = (announcement) => {
     const key = announcementReadKey(announcement);
-    setReadKeys((current) => setAnnouncementRead(current, key, unreadKeys.has(key)));
+    setReadState((current) => ({
+      userId,
+      keys: setAnnouncementRead(
+        current.userId === userId ? current.keys : storedAnnouncementReads(userId),
+        key,
+        unreadKeys.has(key),
+      ),
+    }));
   };
 
-  const markAllRead = () => setReadKeys((current) => markAnnouncementsRead(current, announcements));
+  const markAllRead = () => setReadState((current) => ({
+    userId,
+    keys: markAnnouncementsRead(
+      current.userId === userId ? current.keys : storedAnnouncementReads(userId),
+      items,
+    ),
+  }));
 
   return (
     <div className="dashboard-notifications" ref={menuRef}>
@@ -92,11 +180,16 @@ export default function AnnouncementNotifications({ announcements, loading, erro
         onClick={() => {
           const willOpen = !open;
           setOpen(willOpen);
-          if (willOpen) onOpen?.();
+          if (willOpen) {
+            if (onOpen) onOpen();
+            else refreshNotificationsRef.current?.();
+          }
         }}
       >
         <BellIcon />
-        {unread.length > 0 && <span className="dashboard-notification-dot" aria-hidden="true" />}
+        {unreadBadgeLabel && (
+          <span className="dashboard-notification-count" aria-hidden="true">{unreadBadgeLabel}</span>
+        )}
       </button>
       {open && (
         <div id={`announcement-notifications-${userId}`} className="dashboard-notification-menu">
@@ -108,38 +201,45 @@ export default function AnnouncementNotifications({ announcements, loading, erro
               </button>
             )}
           </div>
-          {loading ? (
+          {loading || (refreshing && refreshedAnnouncements === null && items.length === 0) ? (
             <p className="muted dashboard-notification-empty" role="status">Loading announcement history…</p>
           ) : error ? (
             <p className="muted dashboard-notification-empty" role="alert">Announcement history could not be loaded.</p>
-          ) : announcements.length ? (
-            <div className="dashboard-notification-list">
-              {announcements.map((announcement) => {
-                const key = announcementReadKey(announcement);
-                const isUnread = unreadKeys.has(key);
-                return (
-                  <article className={`dashboard-notification-item${isUnread ? " unread" : ""}`} key={key}>
-                    <div className="dashboard-notification-item-heading">
-                      <strong>{announcement.title}</strong>
-                      {announcement.kind !== "birthday" && (
-                        <span className={`announcement-priority-badge ${announcement.priority || "normal"}`}>
-                          {announcement.priority || "normal"}
-                        </span>
-                      )}
-                    </div>
-                    <p>{announcement.message || "No description provided."}</p>
-                    <div className="dashboard-notification-item-footer">
-                      <span>{announcementDateLabel(announcement)}</span>
-                      <button type="button" onClick={() => toggleRead(announcement)}>
-                        Mark as {isUnread ? "read" : "unread"}
-                      </button>
-                    </div>
-                  </article>
-                );
-              })}
-            </div>
           ) : (
-            <p className="muted dashboard-notification-empty">No announcements available.</p>
+            <>
+              {refreshError && (
+                <p className="muted dashboard-notification-empty" role="alert">{refreshError}</p>
+              )}
+              {items.length ? (
+                <div className="dashboard-notification-list">
+                  {items.map((announcement) => {
+                    const key = announcementReadKey(announcement);
+                    const isUnread = unreadKeys.has(key);
+                    return (
+                      <article className={`dashboard-notification-item${isUnread ? " unread" : ""}`} key={key}>
+                        <div className="dashboard-notification-item-heading">
+                          <strong>{announcement.title}</strong>
+                          {announcement.kind !== "birthday" && (
+                            <span className={`announcement-priority-badge ${announcement.priority || "normal"}`}>
+                              {announcement.priority || "normal"}
+                            </span>
+                          )}
+                        </div>
+                        <p>{announcement.message || "No description provided."}</p>
+                        <div className="dashboard-notification-item-footer">
+                          <span>{announcementDateLabel(announcement)}</span>
+                          <button type="button" onClick={() => toggleRead(announcement)}>
+                            Mark as {isUnread ? "read" : "unread"}
+                          </button>
+                        </div>
+                      </article>
+                    );
+                  })}
+                </div>
+              ) : (
+                <p className="muted dashboard-notification-empty">No announcements available.</p>
+              )}
+            </>
           )}
         </div>
       )}

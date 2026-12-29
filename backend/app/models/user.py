@@ -27,6 +27,7 @@ class User(db.Model):
     date_of_birth = db.Column(db.Date, nullable=True)
     gender = db.Column(db.String(30), nullable=True)
     blood_group = db.Column(db.String(10), nullable=True)
+    marital_status = db.Column(db.String(30), nullable=True)
     residential_address = db.Column(db.Text, nullable=True)
     permanent_address = db.Column(db.Text, nullable=True)
     emergency_contact_name = db.Column(db.String(150), nullable=True)
@@ -35,6 +36,7 @@ class User(db.Model):
     uan = db.Column(db.String(12), nullable=True)
     bank_account_name = db.Column(db.String(150), nullable=True)
     bank_account_number = db.Column(db.String(40), nullable=True)
+    ifsc_code = db.Column(db.String(11), nullable=True)
     pan = db.Column(db.String(20), nullable=True)
     location = db.Column(db.String(120), nullable=True)
 
@@ -154,6 +156,7 @@ class User(db.Model):
             "date_of_birth": self.date_of_birth.isoformat() if self.date_of_birth else None,
             "gender": self.gender,
             "blood_group": self.blood_group,
+            "marital_status": self.marital_status,
             "residential_address": self.residential_address,
             "permanent_address": self.permanent_address,
             "emergency_contact_name": self.emergency_contact_name,
@@ -163,4 +166,5 @@ class User(db.Model):
             "pan": self.pan,
             "bank_account_name": self.bank_account_name,
             "bank_account_number": self.bank_account_number,
+            "ifsc_code": self.ifsc_code,
         }
