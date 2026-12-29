@@ -166,6 +166,7 @@ def _row(user, month, year, days, payslip, vendor_name):
             "status": payslip.status,
             "net_pay": payslip.net_pay,
             "gross_earnings": payslip.gross_earnings,
+            "earnings": payslip.earnings or [],
             "lop_days": payslip.lop_days,
             "has_pdf": bool(payslip.pdf_path),
             "generated_at": payslip.generated_at.isoformat() if payslip.generated_at else None,

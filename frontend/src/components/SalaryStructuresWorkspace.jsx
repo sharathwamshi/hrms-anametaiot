@@ -29,6 +29,16 @@ const EARNINGS_FIELDS = [
   { name: "Other Allowance", field: "other_allowance_pct", unit: "%" },
   { name: "Transport Allowance", field: "transport_pct", unit: "%" },
 ];
+const OPTIONAL_EARNINGS_FIELDS = [
+  { key: "bonus", name: "Bonus" },
+  { key: "incentives", name: "Incentives" },
+  { key: "last_month_arrears", name: "Last Month Arrears" },
+];
+const EMPTY_OPTIONAL_EARNINGS = {
+  bonus: { enabled: false, amount: "" },
+  incentives: { enabled: false, amount: "" },
+  last_month_arrears: { enabled: false, amount: "" },
+};
 const DEDUCTION_FIELDS = [
   { name: "Employee PF", field: "employee_pf_rate_pct", unit: "%", visibilityKey: "employee_pf" },
   { name: "Insurance", field: "insurance", unit: "₹", visibilityKey: "insurance" },
@@ -71,6 +81,11 @@ const EMPTY_FORM = {
   insurance_months: [],
   insurance_amounts: {},
   deduction_visibility: { ...DEFAULT_DEDUCTION_VISIBILITY },
+  optional_earnings: {
+    ...EMPTY_OPTIONAL_EARNINGS,
+    period_month: null,
+    period_year: null,
+  },
   include_arrears: false,
   arrears_employee_ids: [],
   arrears_by_employee: {},
@@ -87,6 +102,7 @@ export default function SalaryStructuresWorkspace({
   initialSection,
   initialPayslipMonth,
   initialPayslipYear,
+  onOpenContractPayroll,
 }) {
   const navigate = useNavigate();
   const now = new Date();
@@ -149,7 +165,6 @@ export default function SalaryStructuresWorkspace({
   const [managerLopError, setManagerLopError] = useState("");
   const [managerLopNotice, setManagerLopNotice] = useState("");
   const [generationVersion, setGenerationVersion] = useState(0);
-  const [arrearsEmployeeSearch, setArrearsEmployeeSearch] = useState("");
   const deductionVisibility = normalizeDeductionVisibility(form.deduction_visibility);
   const allDeductionsSelected = DEDUCTION_FIELDS.every(
     (item) => deductionVisibility[item.visibilityKey],
@@ -259,42 +274,16 @@ export default function SalaryStructuresWorkspace({
       arrears_employee_ids: [],
       arrears_by_employee: {},
     }));
-    setArrearsEmployeeSearch("");
     setNotice("");
   };
 
-  const toggleArrearsEmployee = (employeeId) => {
-    const employeeKey = String(employeeId);
-    setForm((current) => {
-      const selected = current.arrears_employee_ids.includes(Number(employeeId));
-      const arrearsByEmployee = { ...current.arrears_by_employee };
-      if (selected) {
-        delete arrearsByEmployee[employeeKey];
-      } else {
-        arrearsByEmployee[employeeKey] = {
-          description: "Salary arrears",
-          amount: "",
-        };
-      }
-      return {
-        ...current,
-        arrears_employee_ids: selected
-          ? current.arrears_employee_ids.filter((id) => id !== Number(employeeId))
-          : [...current.arrears_employee_ids, Number(employeeId)],
-        arrears_by_employee: arrearsByEmployee,
-      };
-    });
-    setNotice("");
-  };
-
-  const updateEmployeeArrears = (employeeId, field, value) => {
-    const employeeKey = String(employeeId);
+  const updateOptionalEarning = (key, field, value) => {
     setForm((current) => ({
       ...current,
-      arrears_by_employee: {
-        ...current.arrears_by_employee,
-        [employeeKey]: {
-          ...current.arrears_by_employee[employeeKey],
+      optional_earnings: {
+        ...current.optional_earnings,
+        [key]: {
+          ...current.optional_earnings[key],
           [field]: value,
         },
       },
@@ -314,11 +303,18 @@ export default function SalaryStructuresWorkspace({
     const arrearsEmployeeIds = Object.keys(arrearsByEmployee);
     setActiveSection("create-template");
     setEditingTemplateId(template.id);
-    if (arrearsEmployeeIds.length && template.arrears_month) setPayrollMonth(Number(template.arrears_month));
-    if (arrearsEmployeeIds.length && template.arrears_year) setPayrollYear(Number(template.arrears_year));
+    const optionalPeriod = template.optional_earnings || {};
+    if (optionalPeriod.period_month) setPayrollMonth(Number(optionalPeriod.period_month));
+    else if (arrearsEmployeeIds.length && template.arrears_month) setPayrollMonth(Number(template.arrears_month));
+    if (optionalPeriod.period_year) setPayrollYear(Number(optionalPeriod.period_year));
+    else if (arrearsEmployeeIds.length && template.arrears_year) setPayrollYear(Number(template.arrears_year));
     setForm({
       ...EMPTY_FORM,
       ...template,
+      optional_earnings: {
+        ...EMPTY_OPTIONAL_EARNINGS,
+        ...(template.optional_earnings || {}),
+      },
       company_name: template.company_name || "",
       transport_pct: template.transport_pct ?? "",
       insurance_months: (template.insurance_months || []).map(Number),
@@ -328,15 +324,82 @@ export default function SalaryStructuresWorkspace({
       arrears_employee_ids: arrearsEmployeeIds.map(Number),
       arrears_by_employee: arrearsByEmployee,
     });
-    setArrearsEmployeeSearch("");
     setError("");
     setNotice("");
   };
 
+  const publishEmployeesAndRefreshDrafts = async (employees, month, year) => {
+    const employeeIds = employees.map((employee) => employee.id);
+    employeeIds.forEach((employeeId) => publishingEmployeeIdsRef.current.add(employeeId));
+    setPublishingEmployeeIds(new Set(publishingEmployeeIdsRef.current));
+    try {
+      const results = await Promise.allSettled(employees.map((employee) => (
+        client.post(`/payroll/people/${employee.id}/salary-structure/publish`, { month, year })
+      )));
+      const published = [];
+      const failed = [];
+      let notificationsSent = 0;
+      results.forEach((result, index) => {
+        const employee = employees[index];
+        if (result.status !== "fulfilled") {
+          failed.push(employee.full_name);
+          return;
+        }
+        published.push({
+          id: employee.id,
+          full_name: employee.full_name,
+          salary_structure_published_at: result.value.data.published_at,
+          salary_structure_published_by: result.value.data.published_by,
+          salary_structure_publication_status: result.value.data.publication_status,
+          draft_payslip: result.value.data.draft_payslip,
+          draft_payslip_refreshed: result.value.data.draft_payslip_refreshed,
+          draft_payslip_message: result.value.data.draft_payslip_message,
+        });
+        if (result.value.data.notification_sent) notificationsSent += 1;
+      });
+
+      setAssignedEmployees((current) => current.map((employee) => {
+        const publication = published.find((item) => item.id === employee.id);
+        return publication ? {
+          ...employee,
+          salary_structure_published_at: publication.salary_structure_published_at,
+          salary_structure_published_by: publication.salary_structure_published_by,
+          salary_structure_publication_status: publication.salary_structure_publication_status,
+        } : employee;
+      }));
+      const refreshedPayslips = published
+        .map((item) => item.draft_payslip)
+        .filter(Boolean);
+      if (refreshedPayslips.length > 0) {
+        setTemplatePayslips((current) => current.map((payslip) => (
+          refreshedPayslips.find((refreshed) => refreshed.id === payslip.id) || payslip
+        )));
+      }
+      return { published, failed, refreshedPayslips, notificationsSent };
+    } finally {
+      employeeIds.forEach((employeeId) => publishingEmployeeIdsRef.current.delete(employeeId));
+      setPublishingEmployeeIds(new Set(publishingEmployeeIdsRef.current));
+    }
+  };
+
   const saveTemplate = async (event) => {
     event.preventDefault();
+    if (publishingEmployeeIdsRef.current.size > 0) return;
     setError("");
     setNotice("");
+    setPublishError("");
+    const invalidOptionalEarning = OPTIONAL_EARNINGS_FIELDS.some(({ key }) => {
+      const component = form.optional_earnings?.[key] || {};
+      return component.enabled && (
+        String(component.amount ?? "").trim() === ""
+        || !Number.isFinite(Number(component.amount))
+        || Number(component.amount) < 0
+      );
+    });
+    if (invalidOptionalEarning) {
+      setError("Enter a valid non-negative amount for each enabled optional earning.");
+      return;
+    }
     if (form.include_arrears) {
       if (form.arrears_employee_ids.length === 0) {
         setError("Select at least one employee for arrears.");
@@ -366,6 +429,17 @@ export default function SalaryStructuresWorkspace({
         ),
       ),
       deduction_visibility: normalizeDeductionVisibility(form.deduction_visibility),
+      optional_earnings: {
+        ...Object.fromEntries(OPTIONAL_EARNINGS_FIELDS.map(({ key }) => {
+          const component = form.optional_earnings?.[key] || {};
+          return [key, {
+            enabled: Boolean(component.enabled),
+            amount: component.amount === "" || component.amount == null ? 0 : component.amount,
+          }];
+        })),
+        period_month: Number(payrollMonth),
+        period_year: Number(payrollYear),
+      },
       arrears_by_employee: form.include_arrears
         ? Object.fromEntries(form.arrears_employee_ids.map((employeeId) => {
           const arrears = form.arrears_by_employee[String(employeeId)];
@@ -378,8 +452,8 @@ export default function SalaryStructuresWorkspace({
       arrears_employee_id: null,
       arrears_description: null,
       arrears_amount: null,
-      arrears_month: form.include_arrears ? Number(payrollMonth) : null,
-      arrears_year: form.include_arrears ? Number(payrollYear) : null,
+      arrears_month: form.include_arrears ? Number(form.arrears_month) : null,
+      arrears_year: form.include_arrears ? Number(form.arrears_year) : null,
       earnings_confirmed: true,
       deductions_confirmed: true,
     };
@@ -387,6 +461,23 @@ export default function SalaryStructuresWorkspace({
       const { data } = isEditing
         ? await client.put(`/payroll/templates/${editingTemplateId}`, payload)
         : await client.post("/payroll/templates", payload);
+      const assignedToUpdatedTemplate = isEditing
+        ? assignedEmployees.filter(
+          (employee) => employee.salary_structure?.salary_template_id === data.id,
+        )
+        : [];
+      if (assignedToUpdatedTemplate.length > 0) {
+        setAssignedEmployees((current) => current.map((employee) => (
+          assignedToUpdatedTemplate.some((assigned) => assigned.id === employee.id)
+            ? {
+              ...employee,
+              salary_structure_published_at: null,
+              salary_structure_published_by: null,
+              salary_structure_publication_status: null,
+            }
+            : employee
+        )));
+      }
       setTemplates((current) => {
         const byId = new Map(current.map((template) => [template.id, template]));
         byId.set(data.id, data);
@@ -396,16 +487,6 @@ export default function SalaryStructuresWorkspace({
         ));
       });
       if (isEditing) {
-        setAssignedEmployees((current) => current.map((employee) => (
-          employee.salary_structure?.salary_template_id === data.id
-            ? {
-              ...employee,
-              salary_structure_published_at: null,
-              salary_structure_published_by: null,
-              salary_structure_publication_status: null,
-            }
-            : employee
-        )));
         const arrearsByEmployee = getTemplateArrears(data);
         const arrearsEmployeeIds = Object.keys(arrearsByEmployee);
         setForm({
@@ -424,8 +505,27 @@ export default function SalaryStructuresWorkspace({
         setEditingTemplateId(null);
         setForm({ ...EMPTY_FORM });
       }
-      setArrearsEmployeeSearch("");
-      setNotice(`Template "${data.name}" ${isEditing ? "updated" : "created"} successfully.`);
+      if (assignedToUpdatedTemplate.length > 0) {
+        setPublishError("");
+        const { published, failed, refreshedPayslips } = await publishEmployeesAndRefreshDrafts(
+          assignedToUpdatedTemplate,
+          savedPayslipMonth,
+          savedPayslipYear,
+        );
+        const notRefreshedMessage = published
+          .filter((employee) => !employee.draft_payslip_refreshed && employee.draft_payslip_message)
+          .map((employee) => `${employee.full_name}: ${employee.draft_payslip_message}`)
+          .join(" ");
+        const notRefreshedSuffix = notRefreshedMessage ? ` ${notRefreshedMessage}` : "";
+        setNotice(
+          `Template "${data.name}" was saved and applied to ${published.length} assigned employee structure${published.length === 1 ? "" : "s"}. Refreshed ${refreshedPayslips.length} draft payslip PDF${refreshedPayslips.length === 1 ? "" : "s"} for ${MONTHS[savedPayslipMonth - 1]} ${savedPayslipYear}. Published payslips were left unchanged.${notRefreshedSuffix}`,
+        );
+        if (failed.length > 0) {
+          setError(`Template saved, but changes could not be applied to: ${failed.join(", ")}.`);
+        }
+      } else {
+        setNotice(`Template "${data.name}" ${isEditing ? "updated" : "created"} successfully.`);
+      }
     } catch (requestError) {
       setError(requestError?.response?.data?.message || "Could not save this salary template.");
     } finally {
@@ -452,7 +552,10 @@ export default function SalaryStructuresWorkspace({
     setPublishingTemplateId(template.id);
     try {
       const results = await Promise.allSettled(toPublish.map((employee) => (
-        client.post(`/payroll/people/${employee.id}/salary-structure/publish`)
+        client.post(`/payroll/people/${employee.id}/salary-structure/publish`, {
+          month: savedPayslipMonth,
+          year: savedPayslipYear,
+        })
       )));
       const published = [];
       const failed = [];
@@ -465,6 +568,7 @@ export default function SalaryStructuresWorkspace({
             salary_structure_published_at: result.value.data.published_at,
             salary_structure_published_by: result.value.data.published_by,
             salary_structure_publication_status: result.value.data.publication_status,
+            draft_payslip: result.value.data.draft_payslip,
           });
           if (result.value.data.notification_sent) notificationsSent += 1;
         } else {
@@ -473,10 +577,23 @@ export default function SalaryStructuresWorkspace({
       });
       setAssignedEmployees((current) => current.map((employee) => {
         const publication = published.find((item) => item.id === employee.id);
-        return publication ? { ...employee, ...publication } : employee;
+        return publication ? {
+          ...employee,
+          salary_structure_published_at: publication.salary_structure_published_at,
+          salary_structure_published_by: publication.salary_structure_published_by,
+          salary_structure_publication_status: publication.salary_structure_publication_status,
+        } : employee;
       }));
+      const refreshedPayslips = published
+        .map((item) => item.draft_payslip)
+        .filter(Boolean);
+      if (refreshedPayslips.length > 0) {
+        setTemplatePayslips((current) => current.map((payslip) => (
+          refreshedPayslips.find((refreshed) => refreshed.id === payslip.id) || payslip
+        )));
+      }
       setPublishNotice(
-        `Published ${published.length} employee structure${published.length === 1 ? "" : "s"}; push notifications sent to ${notificationsSent}.`,
+        `Published ${published.length} employee structure${published.length === 1 ? "" : "s"}; refreshed ${refreshedPayslips.length} draft payslip PDF${refreshedPayslips.length === 1 ? "" : "s"} for ${MONTHS[savedPayslipMonth - 1]} ${savedPayslipYear}. Push notifications sent to ${notificationsSent}.`,
       );
       if (failed.length > 0) {
         setPublishError(`Could not publish for: ${failed.join(", ")}.`);
@@ -505,7 +622,10 @@ export default function SalaryStructuresWorkspace({
     setPublishError("");
     setPublishNotice("");
     try {
-      const { data } = await client.post(`/payroll/people/${employee.id}/salary-structure/publish`);
+      const { data } = await client.post(
+        `/payroll/people/${employee.id}/salary-structure/publish`,
+        { month: savedPayslipMonth, year: savedPayslipYear },
+      );
       setAssignedEmployees((current) => current.map((item) => (
         item.id === employee.id
           ? {
@@ -516,9 +636,15 @@ export default function SalaryStructuresWorkspace({
           }
           : item
       )));
-      setPublishNotice(
+      if (data.draft_payslip) {
+        setTemplatePayslips((current) => current.map((payslip) => (
+          payslip.id === data.draft_payslip.id ? data.draft_payslip : payslip
+        )));
+      }
+      setPublishNotice([
         `${employee.full_name}'s salary structure was ${data.republished ? "republished" : "published"}.`,
-      );
+        data.draft_payslip_message,
+      ].filter(Boolean).join(" "));
     } catch (requestError) {
       setPublishError(
         requestError?.response?.data?.message
@@ -602,8 +728,16 @@ export default function SalaryStructuresWorkspace({
     && eligibleVisibleApplyIds.every((id) => applyEmployeeIds.includes(id));
   const applyArrearsEmployeeIds = getTemplateArrearsEmployeeIds(applyTemplate);
   const hasApplyArrears = applyArrearsEmployeeIds.length > 0;
-  const applyMonth = hasApplyArrears ? Number(applyTemplate.arrears_month) : payrollMonth;
-  const applyYear = hasApplyArrears ? Number(applyTemplate.arrears_year) : payrollYear;
+  const applyOptionalEarnings = applyTemplate?.optional_earnings || {};
+  const hasApplyOptionalEarnings = OPTIONAL_EARNINGS_FIELDS.some(
+    ({ key }) => applyOptionalEarnings[key]?.enabled,
+  );
+  const applyMonth = hasApplyOptionalEarnings && applyOptionalEarnings.period_month
+    ? Number(applyOptionalEarnings.period_month)
+    : hasApplyArrears ? Number(applyTemplate.arrears_month) : payrollMonth;
+  const applyYear = hasApplyOptionalEarnings && applyOptionalEarnings.period_year
+    ? Number(applyOptionalEarnings.period_year)
+    : hasApplyArrears ? Number(applyTemplate.arrears_year) : payrollYear;
 
   const toggleVisibleApplyEmployees = () => {
     const next = allVisibleApplyEmployeesSelected
@@ -631,6 +765,7 @@ export default function SalaryStructuresWorkspace({
     const targetMonth = applyMonth;
     const targetYear = applyYear;
     setApplyError("");
+    setPublishError("");
     setApplyBusy(true);
     let structureApplied = false;
     try {
@@ -679,26 +814,73 @@ export default function SalaryStructuresWorkspace({
           });
         return [...byId.values()];
       });
-      if (employeeIdsToGenerate.length > 0) {
-        await client.post("/payroll/generate-selected", {
+      const selectedEmployees = applyCandidates.filter((employee) => employeeIds.includes(employee.id));
+      const contractEmployeeIds = new Set(
+          selectedEmployees.filter((employee) => employee.is_contract).map((employee) => employee.id),
+      );
+      const publication = await publishEmployeesAndRefreshDrafts(
+          selectedEmployees,
+          targetMonth,
+          targetYear,
+      );
+      const regularEmployeeIdsToGenerate = employeeIdsToGenerate.filter(
+          (employeeId) => !contractEmployeeIds.has(employeeId),
+      );
+      const successfullyPublishedIds = new Set(publication.published.map((employee) => employee.id));
+      const contractEmployeeIdsToGenerate = employeeIdsToGenerate.filter(
+          (employeeId) => (
+            contractEmployeeIds.has(employeeId) && successfullyPublishedIds.has(employeeId)
+          ),
+      );
+      let generatedRegularCount = 0;
+      let generatedContractCount = 0;
+      let contractGenerationSkipped = [];
+      if (regularEmployeeIdsToGenerate.length > 0) {
+          const { data } = await client.post("/payroll/generate-selected", {
           salary_template_id: templateId,
           company_name: applyTemplate.company_name,
           month: targetMonth,
           year: targetYear,
-          user_ids: employeeIdsToGenerate,
+            user_ids: regularEmployeeIdsToGenerate,
         });
-        setGenerationVersion((current) => current + 1);
+          generatedRegularCount = data.length;
+      }
+      if (contractEmployeeIdsToGenerate.length > 0) {
+          const { data } = await client.post("/payroll/contract/generate", {
+            month: targetMonth,
+            year: targetYear,
+            user_ids: contractEmployeeIdsToGenerate,
+          });
+          generatedContractCount = data.generated.length;
+          contractGenerationSkipped = data.skipped;
+      }
+      if (
+          generatedRegularCount > 0
+          || generatedContractCount > 0
+          || publication.refreshedPayslips.length > 0
+      ) {
+          setGenerationVersion((current) => current + 1);
       }
       setPayrollMonth(targetMonth);
       setPayrollYear(targetYear);
       const skippedMessage = employeesWithPayslips.length > 0
-        ? ` No duplicate payslip was created for ${employeesWithPayslips.map((employee) => employee.full_name).join(", ")} because a payslip already exists for ${MONTHS[targetMonth - 1]} ${targetYear}; review it in Published Payslips if it needs updating.`
+          ? ` Existing payslips were not duplicated; ${publication.refreshedPayslips.length} eligible draft PDF${publication.refreshedPayslips.length === 1 ? " was" : "s were"} refreshed. Published payslips were left unchanged.`
         : "";
-      const generatedMessage = employeeIdsToGenerate.length > 0
-        ? ` Generated ${employeeIdsToGenerate.length} draft payslip${employeeIdsToGenerate.length === 1 ? "" : "s"}; publish each employee's payslip separately in Published Payslips.`
+      const generatedCount = generatedRegularCount + generatedContractCount;
+      const generatedMessage = generatedCount > 0
+          ? ` Generated ${generatedCount} draft payslip${generatedCount === 1 ? "" : "s"}.`
         : " No new payslips were generated.";
+      const contractSkippedMessage = contractGenerationSkipped.length > 0
+          ? ` Contract drafts not generated: ${contractGenerationSkipped.map((item) => `${item.full_name}: ${item.reason}`).join("; ")}.`
+          : "";
+      const publicationFailedMessage = publication.failed.length > 0
+          ? ` Could not update structures for: ${publication.failed.join(", ")}.`
+          : "";
+      if (publication.failed.length > 0) {
+          setPublishError(`Could not publish updated structures for: ${publication.failed.join(", ")}.`);
+      }
       setApplyNotice(
-        `Salary structure applied to ${employeeIds.length} employee${employeeIds.length === 1 ? "" : "s"}.${generatedMessage}${skippedMessage}`,
+          `Salary structure applied to ${employeeIds.length} employee${employeeIds.length === 1 ? "" : "s"}.${generatedMessage}${skippedMessage}${contractSkippedMessage}${publicationFailedMessage}`,
       );
       setApplyTemplate(null);
       setApplyCandidates([]);
@@ -736,17 +918,6 @@ export default function SalaryStructuresWorkspace({
   const payslipsByEmployee = new Map(
     templatePayslips.map((payslip) => [Number(payslip.user_id), payslip]),
   );
-  const arrearsEmployeeOptions = assignedEmployees.filter(
-    (employee) => employee.company_name === form.company_name,
-  );
-  const arrearsEmployeeSearchTerm = arrearsEmployeeSearch.trim().toLowerCase();
-  const visibleArrearsEmployeeOptions = arrearsEmployeeOptions.filter((employee) => (
-    !arrearsEmployeeSearchTerm || [
-      employee.full_name,
-      employee.employee_code,
-      employee.company_name,
-    ].some((value) => String(value || "").toLowerCase().includes(arrearsEmployeeSearchTerm))
-  ));
 
   const deleteTemplate = async (template) => {
     const assigned = assignedToTemplate(template.id);
@@ -956,7 +1127,7 @@ export default function SalaryStructuresWorkspace({
                   />
                 </div>
                 <p className="muted">
-                  Used for payslip generation. For an arrears template, this period is saved with the arrears entry.
+                  Used for payslip generation. Optional earnings are paid only in this selected period.
                 </p>
               </div>
               <div className="salary-template-identity">
@@ -1031,6 +1202,49 @@ export default function SalaryStructuresWorkspace({
                           <td className="salary-structure-value"><strong>—</strong></td>
                         </tr>
                       ))}
+                      {OPTIONAL_EARNINGS_FIELDS.map((item) => {
+                        const component = form.optional_earnings?.[item.key] || {};
+                        return (
+                          <tr key={item.key}>
+                            <td>
+                              <label className="salary-earning-component-option">
+                                <span>{item.name}</span>
+                                <input
+                                  type="checkbox"
+                                  aria-label={`Include ${item.name} in payroll`}
+                                  checked={Boolean(component.enabled)}
+                                  onChange={(event) => updateOptionalEarning(
+                                    item.key,
+                                    "enabled",
+                                    event.target.checked,
+                                  )}
+                                />
+                              </label>
+                            </td>
+                            <td>
+                              <div className="salary-structure-input-control">
+                                <input
+                                  aria-label={`${item.name} amount in rupees`}
+                                  type="number"
+                                  min="0"
+                                  step="0.01"
+                                  required={Boolean(component.enabled)}
+                                  disabled={!component.enabled}
+                                  value={component.amount ?? ""}
+                                  onChange={(event) => updateOptionalEarning(
+                                    item.key,
+                                    "amount",
+                                    event.target.value,
+                                  )}
+                                />
+                                <span>₹</span>
+                              </div>
+                            </td>
+                            <td className="salary-structure-value"><strong>—</strong></td>
+                            <td className="salary-structure-value"><strong>—</strong></td>
+                          </tr>
+                        );
+                      })}
                     </tbody>
                   </SmartTable>
                 </section>
@@ -1141,124 +1355,6 @@ export default function SalaryStructuresWorkspace({
                 <div><span>Total Earnings</span><strong>—</strong></div>
                 <div><span>Total Deductions</span><strong>—</strong></div>
                 <div><span>Net Salary</span><strong>—</strong></div>
-              </section>
-              <section className="salary-arrears-section">
-                <h3>Arrears</h3>
-                <div className="form-field salary-arrears-company-field">
-                  <label htmlFor="salary-arrears-company">Company for employee selection</label>
-                  <select
-                    id="salary-arrears-company"
-                    value={form.company_name}
-                    onChange={(event) => updateTemplateCompany(event.target.value)}
-                  >
-                    <option value="">Select company</option>
-                    {PAYROLL_COMPANIES.map((company) => (
-                      <option key={company} value={company}>
-                        {PAYROLL_COMPANY_LABELS[company] || company}
-                      </option>
-                    ))}
-                  </select>
-                </div>
-                <label className="salary-arrears-toggle">
-                  <input
-                    type="checkbox"
-                    checked={form.include_arrears}
-                    onChange={(event) => updateForm("include_arrears", event.target.checked)}
-                  />
-                  Add arrears for selected employees
-                </label>
-                {form.include_arrears && (
-                  <>
-                    <details className="salary-arrears-employee-dropdown">
-                      <summary>
-                        {form.arrears_employee_ids.length > 0
-                          ? `${form.arrears_employee_ids.length} employee${form.arrears_employee_ids.length === 1 ? "" : "s"} selected`
-                          : "Select employees"}
-                      </summary>
-                      <div className="salary-arrears-employee-options" role="group" aria-label="Employees eligible for arrears">
-                        <input
-                          type="search"
-                          aria-label="Search arrears employees"
-                          value={arrearsEmployeeSearch}
-                          onChange={(event) => setArrearsEmployeeSearch(event.target.value)}
-                          placeholder="Search by name or employee ID"
-                        />
-                        {visibleArrearsEmployeeOptions.length === 0 ? (
-                          <p className="muted">
-                            {arrearsEmployeeOptions.length === 0
-                              ? form.company_name
-                                ? "No active employees are available in this company."
-                                : "Select a company to list its active employees."
-                              : "No employees match this search."}
-                          </p>
-                        ) : visibleArrearsEmployeeOptions.map((employee) => (
-                          <label key={employee.id} className="salary-arrears-employee-option">
-                            <input
-                              type="checkbox"
-                              checked={form.arrears_employee_ids.includes(employee.id)}
-                              onChange={() => toggleArrearsEmployee(employee.id)}
-                            />
-                            <span>
-                              <strong>{employee.full_name}</strong>
-                              <small>
-                                {employee.employee_code || "No employee ID"} · {employee.company_name}
-                              </small>
-                            </span>
-                          </label>
-                        ))}
-                      </div>
-                    </details>
-                    {form.arrears_employee_ids.length > 0 && (
-                      <div className="salary-arrears-employee-amounts">
-                        {form.arrears_employee_ids.map((employeeId) => {
-                          const employee = arrearsEmployeeOptions.find((option) => option.id === employeeId);
-                          const arrears = form.arrears_by_employee[String(employeeId)] || {};
-                          return (
-                            <div className="salary-arrears-employee-row" key={employeeId}>
-                              <div className="salary-arrears-employee-details">
-                                <strong>{employee?.full_name || `Employee ID ${employeeId}`}</strong>
-                                <small>
-                                  {employee?.employee_code || "Employee"}
-                                  {employee?.company_name ? ` · ${employee.company_name}` : ""}
-                                </small>
-                              </div>
-                              <label>
-                                Description
-                                <input
-                                  type="text"
-                                  maxLength="150"
-                                  required
-                                  value={arrears.description || ""}
-                                  onChange={(event) => updateEmployeeArrears(
-                                    employeeId, "description", event.target.value,
-                                  )}
-                                  placeholder="e.g. Previous month adjustment"
-                                />
-                              </label>
-                              <label>
-                                Amount (₹)
-                                <input
-                                  type="number"
-                                  min="0.01"
-                                  step="0.01"
-                                  required
-                                  value={arrears.amount ?? ""}
-                                  onChange={(event) => updateEmployeeArrears(
-                                    employeeId, "amount", event.target.value,
-                                  )}
-                                />
-                              </label>
-                            </div>
-                          );
-                        })}
-                      </div>
-                    )}
-                    <p className="muted salary-template-calculation-note">
-                      Enter a separate amount for each selected employee. Arrears apply in {MONTHS[payrollMonth - 1]} {payrollYear};
-                      the template remains limited to {PAYROLL_COMPANY_LABELS[form.company_name] || "the selected company"}.
-                    </p>
-                  </>
-                )}
               </section>
               <p className="muted salary-template-calculation-note">
                 MTD, YTD, and rupee totals are calculated for each employee from their Annual CTC when the template is applied.
@@ -1449,7 +1545,7 @@ export default function SalaryStructuresWorkspace({
                                       <th>Employee Name</th>
                                       <th>Employee ID</th>
                                       <th>Company</th>
-                                      <th>Status</th>
+                                      <th>Salary Structure Status</th>
                                       <th>Action</th>
                                     </tr>
                                   </thead>
@@ -1477,7 +1573,10 @@ export default function SalaryStructuresWorkspace({
                                           <td>{employee.employee_code || "—"}</td>
                                           <td>{PAYROLL_COMPANY_LABELS[employee.company_name] || employee.company_name || "—"}</td>
                                           <td>
-                                            <span className={isPublished ? "badge badge-success" : "chip orange"}>
+                                            <span
+                                              className={isPublished ? "badge badge-success" : "chip orange"}
+                                              title="Salary structure publication status; payslip status appears in the action column."
+                                            >
                                               {publicationStatus}
                                             </span>
                                           </td>
@@ -1510,8 +1609,22 @@ export default function SalaryStructuresWorkspace({
                                               ) : (
                                                 <span className="chip orange">Not generated</span>
                                               )}
-                                              {(canShowPayslipActions || (!managerMode && canGeneratePayslips)) && (
+                                              {(canShowPayslipActions
+                                                || (!managerMode && canGeneratePayslips)
+                                                || (employee.is_contract && onOpenContractPayroll)) && (
                                                 <div className="salary-template-employee-payslip-actions">
+                                                  {!payslip && employee.is_contract && onOpenContractPayroll && (
+                                                    <button
+                                                      type="button"
+                                                      className="btn btn-sm btn-outline"
+                                                      onClick={() => onOpenContractPayroll(
+                                                        savedPayslipMonth,
+                                                        savedPayslipYear,
+                                                      )}
+                                                    >
+                                                      Open Contract Payroll
+                                                    </button>
+                                                  )}
                                                   {canShowPayslipActions && (
                                                     <>
                                                       <button

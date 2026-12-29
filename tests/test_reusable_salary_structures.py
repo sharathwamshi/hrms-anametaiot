@@ -1,5 +1,6 @@
 import sys
 import os
+import io
 import tempfile
 from datetime import date
 from unittest.mock import patch
@@ -20,8 +21,8 @@ class TestConfig(Config):
 
 from app import create_app
 from app.extensions import db
-from app.models import Attendance, Payslip, SalaryStructure, SalaryTemplate, User
-from app.roles import EMPLOYEE, FINANCE_ACCOUNTS, MANAGER, OPERATIONS
+from app.models import Attendance, ContractPayrollDays, Payslip, SalaryStructure, SalaryTemplate, User
+from app.roles import CONTRACT_EMPLOYEE, EMPLOYEE, FINANCE_ACCOUNTS, MANAGER, OPERATIONS
 
 
 app = create_app(TestConfig)
@@ -201,6 +202,11 @@ with app.app_context():
     created = client.post("/api/payroll/templates", headers=finance_headers, json=structure_payload)
     assert created.status_code == 201, created.get_json()
     salary_template = created.get_json()
+    assert all(
+        not component["enabled"] and component["amount"] == 0
+        for key, component in salary_template["optional_earnings"].items()
+        if key in {"bonus", "incentives", "last_month_arrears"}
+    )
 
     assigned = client.post(
         f"/api/payroll/templates/{salary_template['id']}/assign",
@@ -768,5 +774,436 @@ with app.app_context():
     assert Payslip.query.filter_by(
         user_id=invalid_payroll_employee.id, month=5, year=2026,
     ).first() is None
+
+    optional_template_response = client.post(
+        "/api/payroll/templates",
+        headers=finance_headers,
+        json={**structure_payload, "name": "Optional Earnings Test"},
+    )
+    assert optional_template_response.status_code == 201, optional_template_response.get_json()
+    optional_template = optional_template_response.get_json()
+    optional_template_id = optional_template["id"]
+    assert client.post(
+        f"/api/payroll/templates/{optional_template_id}/assign",
+        headers=finance_headers,
+        json={"employee_ids": [employee.id]},
+    ).status_code == 200
+
+    contract_employee = create_user("CON1", "Contract Test", CONTRACT_EMPLOYEE)
+    contract_employee.employee_category = "contract"
+    db.session.add(SalaryStructure(
+        user_id=contract_employee.id,
+        salary_template_id=optional_template_id,
+        annual_ctc=1_200_000,
+    ))
+    db.session.add(ContractPayrollDays(
+        user_id=contract_employee.id,
+        month=8,
+        year=2026,
+        working_days=21,
+        days_worked=21,
+        paid_days=21,
+        lop_days=0,
+        entered_by=finance.id,
+    ))
+    db.session.add_all([
+        Attendance(user_id=employee.id, work_date=date(2026, 8, day), status="present")
+        for day in range(1, 32)
+    ])
+    db.session.commit()
+
+    def optional_earnings_payload(enabled_key=None, keep_bonus_amount=False):
+        return {
+            "bonus": {
+                "enabled": enabled_key == "bonus",
+                "amount": 5000 if enabled_key == "bonus" or keep_bonus_amount else 0,
+            },
+            "incentives": {
+                "enabled": enabled_key == "incentives",
+                "amount": 3000 if enabled_key == "incentives" else 0,
+            },
+            "last_month_arrears": {
+                "enabled": enabled_key == "last_month_arrears",
+                "amount": 2000 if enabled_key == "last_month_arrears" else 0,
+            },
+            "period_month": 8,
+            "period_year": 2026,
+        }
+
+    for key, component_name, expected_amount in (
+        ("bonus", "Bonus", 5000),
+        ("incentives", "Incentives", 3000),
+        ("last_month_arrears", "Last Month Arrears", 2000),
+    ):
+        updated_template = client.put(
+            f"/api/payroll/templates/{optional_template_id}",
+            headers=finance_headers,
+            json={
+                **structure_payload,
+                "name": "Optional Earnings Test",
+                "optional_earnings": optional_earnings_payload(key),
+            },
+        )
+        assert updated_template.status_code == 200, updated_template.get_json()
+        preview = client.post(
+            "/api/payroll/preview-bulk",
+            headers=finance_headers,
+            json={
+                "salary_template_id": optional_template_id,
+                "company_name": "Ana Meta IoT",
+                "month": 8,
+                "year": 2026,
+                "user_ids": [employee.id],
+            },
+        )
+        assert preview.status_code == 200, preview.get_json()
+        optional_rows = {
+            row["name"]: row["amount"]
+            for row in preview.get_json()["previews"][0]["earnings"]
+            if row["name"] in {"Bonus", "Incentives", "Last Month Arrears"}
+        }
+        assert optional_rows == {component_name: expected_amount}
+
+    unchecked_after_amount = client.put(
+        f"/api/payroll/templates/{optional_template_id}",
+        headers=finance_headers,
+        json={
+            **structure_payload,
+            "name": "Optional Earnings Test",
+            "optional_earnings": optional_earnings_payload(keep_bonus_amount=True),
+        },
+    )
+    assert unchecked_after_amount.status_code == 200, unchecked_after_amount.get_json()
+    assert unchecked_after_amount.get_json()["optional_earnings"]["bonus"] == {
+        "enabled": False,
+        "amount": 5000,
+    }
+    no_optional_preview = client.post(
+        "/api/payroll/preview-bulk",
+        headers=finance_headers,
+        json={
+            "salary_template_id": optional_template_id,
+            "company_name": "Ana Meta IoT",
+            "month": 8,
+            "year": 2026,
+            "user_ids": [employee.id],
+        },
+    )
+    assert no_optional_preview.status_code == 200
+    assert not any(
+        row["name"] in {"Bonus", "Incentives", "Last Month Arrears"}
+        for row in no_optional_preview.get_json()["previews"][0]["earnings"]
+    )
+
+    all_enabled = optional_earnings_payload("bonus")
+    all_enabled["incentives"] = {"enabled": True, "amount": 3000}
+    all_enabled["last_month_arrears"] = {"enabled": True, "amount": 2000}
+    enabled_template = client.put(
+        f"/api/payroll/templates/{optional_template_id}",
+        headers=finance_headers,
+        json={
+            **structure_payload,
+            "name": "Optional Earnings Test",
+            "optional_earnings": all_enabled,
+        },
+    )
+    assert enabled_template.status_code == 200, enabled_template.get_json()
+    reopened_template = client.get(
+        "/api/payroll/templates",
+        headers=finance_headers,
+    )
+    persisted_optional = next(
+        item for item in reopened_template.get_json()
+        if item["id"] == optional_template_id
+    )["optional_earnings"]
+    assert persisted_optional == all_enabled
+
+    invalid_optional = client.put(
+        f"/api/payroll/templates/{optional_template_id}",
+        headers=finance_headers,
+        json={
+            **structure_payload,
+            "name": "Optional Earnings Test",
+            "optional_earnings": {
+                **all_enabled,
+                "bonus": {"enabled": True, "amount": -1},
+            },
+        },
+    )
+    assert invalid_optional.status_code == 400
+
+    legacy_and_optional_preview = client.post(
+        "/api/payroll/templates/preview",
+        headers=finance_headers,
+        json={
+            **structure_payload,
+            "name": "Legacy Arrears Compatibility",
+            "arrears_by_employee": {
+                str(employee.id): {"description": "Already recorded", "amount": 700},
+            },
+            "arrears_month": 8,
+            "arrears_year": 2026,
+            "optional_earnings": {
+                "bonus": {"enabled": False, "amount": 0},
+                "incentives": {"enabled": False, "amount": 0},
+                "last_month_arrears": {"enabled": True, "amount": 2000},
+                "period_month": 8,
+                "period_year": 2026,
+            },
+            "user_id": employee.id,
+            "month": 8,
+            "year": 2026,
+        },
+    )
+    assert legacy_and_optional_preview.status_code == 200, legacy_and_optional_preview.get_json()
+    legacy_arrears_rows = [
+        row["name"] for row in legacy_and_optional_preview.get_json()["components"]
+        if row["category"] == "earnings" and "arrears" in row["name"].lower()
+    ]
+    assert legacy_arrears_rows == ["Arrears - Already recorded (August 2026)"]
+
+    later_month_preview = client.post(
+        "/api/payroll/preview-bulk",
+        headers=finance_headers,
+        json={
+            "salary_template_id": optional_template_id,
+            "company_name": "Ana Meta IoT",
+            "month": 9,
+            "year": 2026,
+            "user_ids": [employee.id],
+        },
+    )
+    assert later_month_preview.status_code == 200
+    assert not any(
+        row["name"] in {"Bonus", "Incentives", "Last Month Arrears"}
+        for row in later_month_preview.get_json()["previews"][0]["earnings"]
+    )
+
+    regular_generation = client.post(
+        "/api/payroll/generate-selected",
+        headers=finance_headers,
+        json={
+            "salary_template_id": optional_template_id,
+            "company_name": "Ana Meta IoT",
+            "month": 8,
+            "year": 2026,
+            "user_ids": [employee.id],
+        },
+    )
+    assert regular_generation.status_code == 201, regular_generation.get_json()
+    regular_payslip = Payslip.query.filter_by(
+        user_id=employee.id, month=8, year=2026,
+    ).one()
+    assert {
+        row["name"]: row["amount"]
+        for row in regular_payslip.earnings
+        if row["name"] in {"Bonus", "Incentives", "Last Month Arrears"}
+    } == {
+        "Bonus": 5000,
+        "Incentives": 3000,
+        "Last Month Arrears": 2000,
+    }
+    assert round(sum(row["amount"] for row in regular_payslip.earnings), 2) == regular_payslip.gross_earnings
+    assert round(
+        regular_payslip.gross_earnings - regular_payslip.total_deductions,
+        2,
+    ) == regular_payslip.net_pay
+    employee_component_preview = client.get(
+        f"/api/payroll/templates/{optional_template_id}/employees/{employee.id}/preview",
+        headers=finance_headers,
+        query_string={"month": 8, "year": 2026},
+    )
+    assert employee_component_preview.status_code == 200
+    bonus_totals = next(
+        row for row in employee_component_preview.get_json()["components"]
+        if row["category"] == "earnings" and row["name"] == "Bonus"
+    )
+    assert bonus_totals["mtd"] == 5000
+    assert bonus_totals["ytd"] == 5000
+    with pdfplumber.open(os.path.join(
+        app.config["PAYSLIP_FOLDER"], regular_payslip.pdf_path,
+    )) as pdf:
+        regular_pdf_text = "\n".join(page.extract_text() or "" for page in pdf.pages)
+    assert all(name in regular_pdf_text for name in ("Bonus", "Incentives", "Last Month Arrears"))
+
+    contract_generation = client.post(
+        "/api/payroll/contract/generate",
+        headers=finance_headers,
+        json={"month": 8, "year": 2026, "user_ids": [contract_employee.id]},
+    )
+    assert contract_generation.status_code == 200, contract_generation.get_json()
+    contract_payslip = Payslip.query.filter_by(
+        user_id=contract_employee.id, month=8, year=2026,
+    ).one()
+    assert {
+        row["name"]: row["amount"]
+        for row in contract_payslip.earnings
+        if row["name"] in {"Bonus", "Incentives", "Last Month Arrears"}
+    } == {
+        "Bonus": 5000,
+        "Incentives": 3000,
+        "Last Month Arrears": 2000,
+    }
+    with pdfplumber.open(os.path.join(
+        app.config["PAYSLIP_FOLDER"], contract_payslip.pdf_path,
+    )) as pdf:
+        contract_pdf_text = "\n".join(page.extract_text() or "" for page in pdf.pages)
+    assert all(name in contract_pdf_text for name in ("Bonus", "Incentives", "Last Month Arrears"))
+
+    edited_template_earnings = {
+        **all_enabled,
+        "bonus": {"enabled": True, "amount": 6500},
+    }
+    edited_template = client.put(
+        f"/api/payroll/templates/{optional_template_id}",
+        headers=finance_headers,
+        json={
+            **structure_payload,
+            "name": "Optional Earnings Test",
+            "employee_pf_rate_pct": 10,
+            "employer_pf_rate_pct": 10,
+            "professional_tax_flat": 300,
+            "tds_flat": 250,
+            "optional_earnings": edited_template_earnings,
+        },
+    )
+    assert edited_template.status_code == 200, edited_template.get_json()
+
+    for refreshed_employee, refreshed_payslip in (
+        (employee, regular_payslip),
+        (contract_employee, contract_payslip),
+    ):
+        previous_pdf_path = refreshed_payslip.pdf_path
+        refresh_response = client.post(
+            f"/api/payroll/people/{refreshed_employee.id}/salary-structure/publish",
+            headers=finance_headers,
+            json={"month": 8, "year": 2026},
+        )
+        assert refresh_response.status_code == 200, refresh_response.get_json()
+        assert refresh_response.get_json()["draft_payslip_refreshed"] is True
+        assert refresh_response.get_json()["draft_payslip"]["pdf_path"] != previous_pdf_path
+        db.session.refresh(refreshed_payslip)
+        assert next(row for row in refreshed_payslip.earnings if row["name"] == "Bonus")["amount"] == 6500
+        refreshed_deductions = {
+            row["name"]: row["amount"] for row in refreshed_payslip.deductions
+        }
+        assert refreshed_deductions == {
+            "Employee PF": 5000,
+            "Insurance": 0,
+            "Professional Tax": 300,
+            "TDS": 250,
+            "Employer PF": 5000,
+            "Absent": 0,
+        }
+        assert refreshed_payslip.net_pay == (
+            refreshed_payslip.gross_earnings - refreshed_payslip.total_deductions
+        )
+        with pdfplumber.open(os.path.join(
+            app.config["PAYSLIP_FOLDER"], refreshed_payslip.pdf_path,
+        )) as pdf:
+            refreshed_pdf_text = "\n".join(page.extract_text() or "" for page in pdf.pages)
+        assert "6,500.00" in refreshed_pdf_text
+        assert "10,550.00" in refreshed_pdf_text
+        assert "300.00" in refreshed_pdf_text
+
+    edited_earnings = [dict(row) for row in regular_payslip.earnings]
+    next(row for row in edited_earnings if row["name"] == "Bonus")["amount"] = 7000
+    edited_deductions = [dict(row) for row in regular_payslip.deductions]
+    next(row for row in edited_deductions if row["name"] == "TDS")["amount"] = 400
+    payslip_edit_response = client.put(
+        f"/api/payroll/payslips/{regular_payslip.id}",
+        headers=finance_headers,
+        json={
+            **regular_payslip.to_dict(),
+            "earnings": edited_earnings,
+            "deductions": edited_deductions,
+        },
+    )
+    assert payslip_edit_response.status_code == 200, payslip_edit_response.get_json()
+    db.session.refresh(regular_payslip)
+    assert next(row for row in regular_payslip.deductions if row["name"] == "TDS")["amount"] == 400
+    assert regular_payslip.net_pay == (
+        regular_payslip.gross_earnings - regular_payslip.total_deductions
+    )
+    edited_pdf_response = client.get(
+        f"/api/payroll/payslips/{regular_payslip.id}/pdf",
+        headers=finance_headers,
+    )
+    assert edited_pdf_response.status_code == 200
+    with pdfplumber.open(io.BytesIO(edited_pdf_response.data)) as pdf:
+        edited_payslip_pdf_text = "\n".join(page.extract_text() or "" for page in pdf.pages)
+    assert "7,000.00" in edited_payslip_pdf_text
+    assert "400.00" in edited_payslip_pdf_text
+
+    contract_report = client.get(
+        "/api/payroll/contract?month=8&year=2026",
+        headers=finance_headers,
+    )
+    assert contract_report.status_code == 200
+    contract_report_row = next(
+        row for row in contract_report.get_json()["rows"]
+        if row["user_id"] == contract_employee.id
+    )
+    assert contract_report_row["payslip"]["earnings"] == contract_payslip.earnings
+    contract_login = client.post(
+        "/api/auth/login",
+        json={"email": contract_employee.email, "password": "test-password"},
+    )
+    assert contract_login.status_code == 200
+    contract_headers = {
+        "Authorization": f"Bearer {contract_login.get_json()['access_token']}",
+    }
+    contract_publish = client.post(
+        "/api/payroll/contract/publish",
+        headers=finance_headers,
+        json={"payslip_ids": [contract_payslip.id]},
+    )
+    assert contract_publish.status_code == 200, contract_publish.get_json()
+    assert contract_publish.get_json()["published"] == [{
+        "payslip_id": contract_payslip.id,
+        "full_name": contract_employee.full_name,
+    }]
+    published_contract_pdf_path = contract_payslip.pdf_path
+    template_after_publishing = client.put(
+        f"/api/payroll/templates/{optional_template_id}",
+        headers=finance_headers,
+        json={
+            **structure_payload,
+            "name": "Optional Earnings Test",
+            "optional_earnings": {
+                **edited_template_earnings,
+                "bonus": {"enabled": True, "amount": 8000},
+            },
+        },
+    )
+    assert template_after_publishing.status_code == 200, template_after_publishing.get_json()
+    contract_structure_republish = client.post(
+        f"/api/payroll/people/{contract_employee.id}/salary-structure/publish",
+        headers=finance_headers,
+        json={"month": 8, "year": 2026},
+    )
+    assert contract_structure_republish.status_code == 200
+    assert contract_structure_republish.get_json()["draft_payslip_refreshed"] is False
+    db.session.refresh(contract_payslip)
+    assert contract_payslip.pdf_path == published_contract_pdf_path
+    assert next(row for row in contract_payslip.earnings if row["name"] == "Bonus")["amount"] == 6500
+
+    individual_contract_payslips = client.get(
+        f"/api/payroll/payslips/{contract_employee.id}",
+        headers=contract_headers,
+    )
+    assert individual_contract_payslips.status_code == 200
+    assert len(individual_contract_payslips.get_json()) == 1
+    assert individual_contract_payslips.get_json()[0]["status"] == "published"
+    saved_template_payslips = client.get(
+        "/api/payroll/payslips",
+        headers=finance_headers,
+        query_string={"month": 8, "year": 2026},
+    )
+    assert saved_template_payslips.status_code == 200
+    assert any(
+        row["user_id"] == contract_employee.id and row["status"] == "published"
+        for row in saved_template_payslips.get_json()
+    )
 
     print("Reusable salary structures, overrides, insurance, payroll preview and authorization passed.")

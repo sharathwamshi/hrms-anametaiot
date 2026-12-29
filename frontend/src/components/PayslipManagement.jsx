@@ -98,6 +98,14 @@ function visibleDeductionSummary(payslip) {
     .join(" · ");
 }
 
+function optionalEarningsSummary(payslip) {
+  const optionalNames = new Set(["bonus", "incentives", "last month arrears"]);
+  return (payslip?.earnings || [])
+    .filter((item) => optionalNames.has(canonicalComponentName(item.name)))
+    .map((item) => `${item.name}: ${componentAmount(item.amount)}`)
+    .join(" · ");
+}
+
 function emptyDraft(month, year) {
   return {
     id: null, user_id: "", month, year, company_name: PAYROLL_COMPANIES[1],
@@ -1492,6 +1500,9 @@ export default function PayslipManagement({
                               {transportAllowanceSummary(payslip) && (
                                 <small className="payslip-component-rate">{transportAllowanceSummary(payslip)}</small>
                               )}
+                              {optionalEarningsSummary(payslip) && (
+                                <small className="payslip-component-rate">{optionalEarningsSummary(payslip)}</small>
+                              )}
                             </td>
                             <td>
                               ₹{amount(payslip?.total_deductions)}
@@ -1507,6 +1518,9 @@ export default function PayslipManagement({
                               ₹{amount(payslip?.gross_earnings ?? person.monthly_gross)}
                               {transportAllowanceSummary(payslip) && (
                                 <small className="payslip-component-rate">{transportAllowanceSummary(payslip)}</small>
+                              )}
+                              {optionalEarningsSummary(payslip) && (
+                                <small className="payslip-component-rate">{optionalEarningsSummary(payslip)}</small>
                               )}
                             </td>
                             <td>

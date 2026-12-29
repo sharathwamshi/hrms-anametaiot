@@ -17,9 +17,14 @@ from PIL import Image, UnidentifiedImageError
 from app.extensions import db
 from app.models import (
     SalaryStructure, Payslip, User, Attendance, LeaveRequest, SalaryTemplate, Holiday,
-    CompanyPayslipTemplate, PayslipRevision, PayrollAuditLog, Department,
+    CompanyPayslipTemplate, PayslipRevision, PayrollAuditLog, Department, ContractPayrollDays,
 )
-from app.models.payroll_template import DEFAULT_DEDUCTION_VISIBILITY, normalize_deduction_visibility
+from app.models.payroll_template import (
+    DEFAULT_DEDUCTION_VISIBILITY,
+    OPTIONAL_EARNING_FIELDS,
+    normalize_deduction_visibility,
+    normalize_optional_earnings,
+)
 from app.utils.security import roles_required
 from app.utils.compensation import normalize_annual_ctc
 from app.utils.reference_payslip_pdf import generate_reference_payslip_pdf
@@ -51,7 +56,7 @@ PUBLISHED_STATUSES = {"published", "updated", "paid"}
 VKALPA_PDF_RENDER_VERSION = "header-v2"
 EMPLOYER_PF_PDF_DISPLAY_VERSION = "amount-and-percentage-v2"
 TRANSPORT_ALLOWANCE_PDF_DISPLAY_VERSION = "percentage-v1"
-REFERENCE_PDF_RENDER_VERSION = "reference-pdf-v11"
+REFERENCE_PDF_RENDER_VERSION = "reference-pdf-v12"
 EMPLOYEE_INFO_FIELDS = (
     "designation", "department", "date_of_joining", "pan", "pf_number",
     "uan_number", "bank_name", "bank_account_name", "bank_account_number",
@@ -522,6 +527,28 @@ def _template_arrears_by_employee(salary_template):
     return {}
 
 
+def _configured_optional_earnings(salary_template, month, year, skip_last_month_arrears=False):
+    optional_earnings = normalize_optional_earnings(
+        getattr(salary_template, "optional_earnings", None),
+    )
+    if (
+        optional_earnings["period_month"] != month
+        or optional_earnings["period_year"] != year
+    ):
+        return []
+
+    rows = []
+    for key, name in OPTIONAL_EARNING_FIELDS.items():
+        if key == "last_month_arrears" and skip_last_month_arrears:
+            continue
+        component = optional_earnings[key]
+        if not component["enabled"]:
+            continue
+        amount = _decimal_amount(component["amount"], f"{name} amount")
+        rows.append({"name": name, "amount": float(amount)})
+    return rows
+
+
 def _salary_structure_rows(structure, user_id, month, year):
     start_year = _financial_year_start(year, month)
     records = _period_payslips(user_id, start_year, 4, month, year)
@@ -948,10 +975,21 @@ def _preview_payload_for_user(
                 ("Other Allowance", other), ("Transport Allowance", transport),
             )
         ]
+        arrears = _template_arrears_by_employee(salary_template).get(str(user.id))
+        has_legacy_arrears = bool(
+            arrears
+            and salary_template.arrears_month == month
+            and salary_template.arrears_year == year
+        )
+        earnings.extend(_configured_optional_earnings(
+            salary_template,
+            month,
+            year,
+            skip_last_month_arrears=has_legacy_arrears,
+        ))
         custom_earnings = _component_rows(structure.custom_earnings or [], "Earnings")
         earnings.extend(custom_earnings)
-        arrears = _template_arrears_by_employee(salary_template).get(str(user.id))
-        if arrears and salary_template.arrears_month == month and salary_template.arrears_year == year:
+        if has_legacy_arrears:
             arrears_period = f"{calendar.month_name[month]} {year}"
             earnings.append({
                 "name": f"Arrears - {arrears['description']} ({arrears_period})",
@@ -2081,6 +2119,17 @@ def publish_employee_salary_structure(user_id):
     template = structure.salary_template
     if template.company_name != employee.company_name:
         return jsonify({"message": "The salary structure must match the employee's company before publishing."}), 409
+    payload = request.get_json(silent=True)
+    if payload is None:
+        payload = {}
+    if not isinstance(payload, dict):
+        return jsonify({"message": "Salary structure publication data must be an object."}), 400
+    period = None
+    if "month" in payload or "year" in payload:
+        try:
+            period = _validate_period({"month": payload.get("month"), "year": payload.get("year")})
+        except ValueError as exc:
+            return jsonify({"message": str(exc)}), 400
 
     activity = _salary_structure_activity_by_employee([employee.id]).get(employee.id)
     current_publication = _published_salary_structure_state(activity, template.id)
@@ -2096,22 +2145,101 @@ def publish_employee_salary_structure(user_id):
     employee_overrides = dict(structure.employee_overrides or {})
     employee_overrides["published_template_snapshot"] = template_values
     structure.employee_overrides = employee_overrides
-    event = _record_payroll_audit(
-        employee.id,
-        actor_id,
-        publication_action,
-        new={
-            "salary_template_id": template.id,
-            "salary_template_name": template.name,
-            "salary_template_values": template_values,
-            "employee_overrides": employee_overrides,
-            "annual_ctc": float(structure.annual_ctc),
-        },
-    )
+    refreshed_payslip = None
+    refresh_message = None
+    generated_pdf_key = None
     try:
+        if period:
+            month, year = period
+            payslip = Payslip.query.filter_by(
+                user_id=employee.id,
+                month=month,
+                year=year,
+            ).first()
+            if payslip and payslip.status == "draft":
+                if payslip.pdf_is_uploaded:
+                    refresh_message = "The draft has an uploaded PDF, so its PDF was left unchanged."
+                else:
+                    attendance = None
+                    if employee.role == CONTRACT_EMPLOYEE:
+                        contract_days = ContractPayrollDays.query.filter_by(
+                            user_id=employee.id,
+                            month=month,
+                            year=year,
+                        ).first()
+                        if contract_days is None:
+                            refresh_message = "Contract payroll days are missing, so the draft was left unchanged."
+                        else:
+                            attendance = {
+                                "days_in_month": calendar.monthrange(year, month)[1],
+                                "working_days": contract_days.working_days,
+                                "present_days": contract_days.days_worked,
+                                "leave_days": 0.0,
+                                "paid_days": contract_days.paid_days,
+                                "lop_days": contract_days.lop_days,
+                            }
+                    if refresh_message is None:
+                        previous_payslip = _payslip_snapshot(payslip)
+                        preview = _preview_payload_for_user(
+                            employee,
+                            month,
+                            year,
+                            attendance=attendance,
+                        )
+                        _apply_payslip_payload(payslip, preview, employee)
+                        payslip.generated_by = actor_id
+                        payslip.generated_at = datetime.utcnow()
+                        payslip.updated_by = actor_id
+                        payslip.updated_at = payslip.generated_at
+                        db.session.flush()
+                        _generate_record_pdf(payslip)
+                        generated_pdf_key = payslip.pdf_path
+                        _record_revision(payslip, actor_id, "generated", previous_payslip)
+                        _record_payroll_audit(
+                            employee.id,
+                            actor_id,
+                            "payslip_generated",
+                            previous=previous_payslip,
+                            new=_payslip_snapshot(payslip),
+                            payslip_id=payslip.id,
+                        )
+                        refreshed_payslip = payslip
+                        refresh_message = (
+                            f"{calendar.month_name[month]} {year} draft payslip and PDF refreshed."
+                        )
+            elif payslip:
+                refresh_message = "The existing non-draft payslip was left unchanged."
+            else:
+                refresh_message = "No draft payslip exists for the selected period."
+
+        event = _record_payroll_audit(
+            employee.id,
+            actor_id,
+            publication_action,
+            new={
+                "salary_template_id": template.id,
+                "salary_template_name": template.name,
+                "salary_template_values": template_values,
+                "employee_overrides": employee_overrides,
+                "annual_ctc": float(structure.annual_ctc),
+            },
+        )
         db.session.commit()
+    except ValueError as exc:
+        db.session.rollback()
+        if generated_pdf_key:
+            _remove_private_pdf(generated_pdf_key)
+        return jsonify({"message": str(exc)}), 400
+    except OSError:
+        db.session.rollback()
+        if generated_pdf_key:
+            _remove_private_pdf(generated_pdf_key)
+        current_app.logger.exception("Draft payslip PDF could not be refreshed while publishing a salary structure.")
+        return jsonify({"message": "Could not refresh the draft payslip PDF."}), 500
     except SQLAlchemyError:
         db.session.rollback()
+        if generated_pdf_key:
+            _remove_private_pdf(generated_pdf_key)
         current_app.logger.exception("Salary structure could not be published.")
         return jsonify({"message": "Could not publish the salary structure."}), 500
 
@@ -2135,6 +2263,9 @@ def publish_employee_salary_structure(user_id):
         "republished": is_republication,
         "already_published": False,
         "notification_sent": notification_sent,
+        "draft_payslip_refreshed": refreshed_payslip is not None,
+        "draft_payslip": refreshed_payslip.to_dict() if refreshed_payslip else None,
+        "draft_payslip_message": refresh_message,
     })
 
 
@@ -2904,6 +3035,56 @@ def list_templates():
     return jsonify([t.to_dict() for t in rows])
 
 
+def _validated_optional_earnings(payload, existing=None):
+    existing_value = normalize_optional_earnings(
+        getattr(existing, "optional_earnings", None),
+    )
+    raw = payload.get("optional_earnings", existing_value)
+    if not isinstance(raw, dict):
+        raise ValueError("Optional earnings must be an object.")
+    if set(raw) - set(OPTIONAL_EARNING_FIELDS) - {"period_month", "period_year"}:
+        raise ValueError("Optional earnings contain an unsupported component.")
+
+    optional_earnings = {}
+    for key, name in OPTIONAL_EARNING_FIELDS.items():
+        component = raw.get(key, existing_value[key])
+        if not isinstance(component, dict):
+            raise ValueError(f"{name} must include an enabled selection and amount.")
+        if set(component) - {"enabled", "amount"}:
+            raise ValueError(f"{name} contains unsupported fields.")
+        enabled = component.get("enabled", existing_value[key]["enabled"])
+        if not isinstance(enabled, bool):
+            raise ValueError(f"{name} selection must be true or false.")
+        amount = _decimal_amount(
+            component.get("amount", existing_value[key]["amount"]),
+            f"{name} amount",
+        )
+        optional_earnings[key] = {"enabled": enabled, "amount": float(amount)}
+
+    raw_month = raw.get("period_month", existing_value["period_month"])
+    raw_year = raw.get("period_year", existing_value["period_year"])
+    if raw_month in (None, "") and raw_year in (None, ""):
+        if any(component["enabled"] for component in optional_earnings.values()):
+            raise ValueError("Choose a payroll month and year for optional earnings.")
+        period_month = period_year = None
+    elif (
+        raw_month in (None, "")
+        or raw_year in (None, "")
+        or isinstance(raw_month, bool)
+        or isinstance(raw_year, bool)
+    ):
+        raise ValueError("Choose a valid payroll month and year for optional earnings.")
+    else:
+        period_month, period_year = _validate_period({
+            "month": raw_month,
+            "year": raw_year,
+        })
+
+    optional_earnings["period_month"] = period_month
+    optional_earnings["period_year"] = period_year
+    return optional_earnings
+
+
 def _validated_salary_template_values(payload, existing=None):
     values = {}
     if not isinstance(payload, dict):
@@ -2923,6 +3104,7 @@ def _validated_salary_template_values(payload, existing=None):
         if company_name and company_name not in COMPANIES:
             raise ValueError("Select one of the supported payroll companies.")
         values["company_name"] = company_name or None
+    values["optional_earnings"] = _validated_optional_earnings(payload, existing)
 
     numeric_fields = (
         "basic_pct", "hra_pct", "special_allowance_pct", "other_allowance_pct",

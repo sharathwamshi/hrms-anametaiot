@@ -4025,10 +4025,14 @@ table.data-table {
 .salary-structure-table.salary-structure-deductions-table th:nth-child(3),
 .salary-structure-table.salary-structure-deductions-table th:nth-child(4) { width: 20%; }
 .salary-deduction-component-option,
+.salary-earning-component-option,
 .salary-deduction-select-all { display: flex; align-items: center; gap: 8px; min-width: 0; }
-.salary-deduction-component-option { justify-content: space-between; }
-.salary-deduction-component-option span { overflow-wrap: anywhere; }
+.salary-deduction-component-option,
+.salary-earning-component-option { justify-content: space-between; }
+.salary-deduction-component-option span,
+.salary-earning-component-option span { overflow-wrap: anywhere; }
 .salary-deduction-component-option input,
+.salary-earning-component-option input,
 .salary-deduction-select-all input {
   width: 16px;
   height: 16px;

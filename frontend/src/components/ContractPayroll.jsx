@@ -10,7 +10,15 @@ const MONTH_NAMES = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Se
 const PUBLISHED = ["published", "updated", "paid"];
 const DAY_FIELDS = ["working_days", "days_worked", "paid_days", "lop_days"];
 const money = (value) => (value == null ? "—" : `₹${Number(value).toLocaleString("en-IN", { maximumFractionDigits: 2 })}`);
+const OPTIONAL_EARNING_NAMES = new Set(["bonus", "incentives", "last month arrears"]);
 const dayInput = { width: 62, padding: "6px 6px", border: "1px solid var(--color-border)", borderRadius: 6 };
+
+function optionalEarningsSummary(payslip) {
+  return (payslip?.earnings || [])
+    .filter((item) => OPTIONAL_EARNING_NAMES.has(String(item.name || "").trim().toLowerCase()))
+    .map((item) => `${item.name}: ${money(item.amount)}`)
+    .join(" · ");
+}
 
 function previousMonth() {
   const now = new Date();
@@ -30,10 +38,20 @@ function asNumber(value) {
  * are never changed from this screen (use Payslip Management's revision flow instead).
  * Managers see only the contract users who report to them.
  */
-export default function ContractPayroll({ isManager = false }) {
+export default function ContractPayroll({
+  isManager = false,
+  initialMonth,
+  initialYear,
+}) {
   const initial = previousMonth();
-  const [month, setMonth] = useState(initial.month);
-  const [year, setYear] = useState(initial.year);
+  const hasInitialPeriod = Number.isInteger(Number(initialMonth))
+    && Number(initialMonth) >= 1
+    && Number(initialMonth) <= 12
+    && Number.isInteger(Number(initialYear))
+    && Number(initialYear) >= 2000
+    && Number(initialYear) <= 2200;
+  const [month, setMonth] = useState(hasInitialPeriod ? Number(initialMonth) : initial.month);
+  const [year, setYear] = useState(hasInitialPeriod ? Number(initialYear) : initial.year);
   const [company, setCompany] = useState("");
   const [data, setData] = useState(null);
   const [loading, setLoading] = useState(true);
@@ -381,7 +399,14 @@ export default function ContractPayroll({ isManager = false }) {
                           onChange={(e) => setField(row, "note", e.target.value)} />
                       </td>
                       <td>{row.payslip ? <Badge status={row.payslip.status} /> : <span className="muted">—</span>}</td>
-                      <td>{row.payslip ? money(row.payslip.net_pay) : "—"}</td>
+                      <td>
+                        {row.payslip ? money(row.payslip.net_pay) : "—"}
+                        {optionalEarningsSummary(row.payslip) && (
+                          <small className="payslip-component-rate">
+                            {optionalEarningsSummary(row.payslip)}
+                          </small>
+                        )}
+                      </td>
                       <td>{row.payslip?.has_pdf && <button type="button" className="btn btn-outline btn-sm" onClick={() => openPdf(row)}>PDF</button>}</td>
                     </tr>
                   );
