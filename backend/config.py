@@ -50,6 +50,10 @@ class Config:
     )
     # Attendance selfies live OUTSIDE the publicly-served static/uploads tree.
     SELFIE_FOLDER = os.environ.get("SELFIE_FOLDER", os.path.join(basedir, "app", "private_uploads", "selfies"))
+    PROFILE_PHOTO_FOLDER = os.environ.get(
+        "PROFILE_PHOTO_FOLDER", os.path.join(basedir, "app", "private_uploads", "profile_photos"),
+    )
+    MAX_PROFILE_PHOTO_BYTES = 5 * 1024 * 1024
     EMPLOYEE_DOCUMENT_FOLDER = os.environ.get(
         "EMPLOYEE_DOCUMENT_FOLDER",
         os.path.join(basedir, "app", "private_uploads", "employee_documents"),

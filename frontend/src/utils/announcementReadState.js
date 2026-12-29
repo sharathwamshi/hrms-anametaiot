@@ -13,6 +13,11 @@ export function unreadAnnouncements(announcements, readKeys) {
   });
 }
 
+export function unreadAnnouncementBadgeLabel(count) {
+  if (!Number.isFinite(count) || count <= 0) return "";
+  return count > 99 ? "99+" : String(Math.floor(count));
+}
+
 export function setAnnouncementRead(readKeys, key, isRead) {
   if (!key) return readKeys;
   const next = new Set(readKeys);

@@ -1,6 +1,7 @@
 import { Link } from "react-router-dom";
 import { parseUtc } from "../utils/datetime";
 import { selectDashboardAnnouncements } from "../utils/officialAnnouncements.js";
+import EmployeeAvatar from "./EmployeeAvatar";
 import AnnouncementLinks from "./AnnouncementLinks";
 import AnnouncementImageViewer from "./AnnouncementImageViewer";
 
@@ -63,13 +64,15 @@ export default function AnnouncementFeedCard({
                 <div className="announcement-birthday-people">
                   {announcement.employees.map((employee) => (
                     <div className="announcement-birthday-person" key={employee.id}>
-                      {employee.avatar_url ? (
-                        <img src={employee.avatar_url} alt="" />
-                      ) : (
-                        <span className="announcement-avatar-fallback" aria-hidden="true">
-                          {employee.name.split(/\s+/).slice(0, 2).map((part) => part[0]).join("").toUpperCase()}
-                        </span>
-                      )}
+                      <EmployeeAvatar
+                        src={employee.avatar_url}
+                        alt=""
+                        fallback={
+                          <span className="announcement-avatar-fallback" aria-hidden="true">
+                            {employee.name.split(/\s+/).slice(0, 2).map((part) => part[0]).join("").toUpperCase()}
+                          </span>
+                        }
+                      />
                       <span>
                         <strong>{employee.name}</strong>
                         {employee.designation && <small>{employee.designation}</small>}

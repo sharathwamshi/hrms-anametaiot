@@ -10,17 +10,20 @@ from config import Config
 
 
 _document_dir = tempfile.TemporaryDirectory(prefix="hrms-employee-documents-")
+_profile_photo_dir = tempfile.TemporaryDirectory(prefix="hrms-profile-photos-")
 
 
 class TestConfig(Config):
     SQLALCHEMY_DATABASE_URI = "sqlite:///:memory:"
     EMPLOYEE_DOCUMENT_FOLDER = _document_dir.name
+    PROFILE_PHOTO_FOLDER = _profile_photo_dir.name
 
 
 from app import create_app
 from app.extensions import db
 from app.models import Attendance, EmployeeDocument, EmployeeFamilyMember, User
 from app.roles import EMPLOYEE, HR_OPERATIONS, MANAGER
+from PIL import Image
 
 
 app = create_app(TestConfig)
@@ -61,18 +64,111 @@ with app.app_context():
     hr_headers = login(hr.email)
     outsider_headers = login(outsider.email)
 
+    response = client.post(
+        "/api/profile/me/photo",
+        data={"photo": (io.BytesIO(b"anything"), "profile.png")},
+        content_type="multipart/form-data",
+    )
+    check("unauthenticated user cannot upload profile photo", response.status_code == 401)
+
+    photo_buffer = io.BytesIO()
+    Image.new("RGB", (4, 3), (255, 0, 0)).save(photo_buffer, format="PNG")
+    photo_buffer.seek(0)
+    response = client.post(
+        "/api/profile/me/photo",
+        headers=employee_headers,
+        data={"photo": (photo_buffer, "profile.png")},
+        content_type="multipart/form-data",
+    )
+    check("employee uploads own profile photo", response.status_code == 200)
+    photo_url = response.get_json()["user"]["avatar_url"]
+    photo_id = photo_url.rsplit("/", 1)[-1]
+    photo_path = os.path.join(TestConfig.PROFILE_PHOTO_FOLDER, str(employee.id), f"{photo_id}.webp")
+    check("profile photo is saved in private storage", os.path.isfile(photo_path))
+    response = client.get(f"/api{photo_url}", headers=employee_headers)
+    check(
+        "employee can retrieve own protected photo",
+        response.status_code == 200
+        and response.mimetype == "image/webp"
+        and response.headers.get("Cache-Control") == "private, no-store",
+        f"url={photo_url}, status={response.status_code}, mime={response.mimetype}, body={response.get_json(silent=True)}",
+    )
+    response = client.get(f"/api{photo_url}", headers=manager_headers)
+    check("direct manager can retrieve report photo", response.status_code == 200)
+    response = client.get(f"/api{photo_url}", headers=outsider_headers)
+    check("unrelated employee cannot retrieve another photo", response.status_code == 403)
+    response = client.post(
+        "/api/profile/me/photo",
+        headers=employee_headers,
+        data={"photo": (io.BytesIO(b"not an image"), "invalid.png")},
+        content_type="multipart/form-data",
+    )
+    check("profile photo rejects invalid image content", response.status_code == 400)
+    response = client.post(
+        "/api/profile/me/photo",
+        headers=employee_headers,
+        data={"photo": (io.BytesIO(b"x" * (5 * 1024 * 1024 + 1)), "large.png")},
+        content_type="multipart/form-data",
+    )
+    check("profile photo rejects files over 5 MB", response.status_code == 400)
+
+    replacement_buffer = io.BytesIO()
+    Image.new("RGB", (5, 5), (0, 0, 255)).save(replacement_buffer, format="PNG")
+    replacement_buffer.seek(0)
+    response = client.post(
+        "/api/profile/me/photo",
+        headers=employee_headers,
+        data={"photo": (replacement_buffer, "replacement.png")},
+        content_type="multipart/form-data",
+    )
+    replacement_url = response.get_json()["user"]["avatar_url"]
+    check(
+        "replacing profile photo stores new photo and removes old file",
+        response.status_code == 200
+        and replacement_url != photo_url
+        and not os.path.exists(photo_path),
+    )
+    response = client.get(f"/api{photo_url}", headers=employee_headers)
+    check("replaced profile photo URL is no longer available", response.status_code == 404)
+
+    response = client.patch(
+        "/api/profile/me",
+        headers=employee_headers,
+        json={"full_name": "Self Renamed"},
+    )
+    check("employee cannot rename self through self profile endpoint", response.status_code == 403)
+
     response = client.patch(
         "/api/profile/me",
         headers=employee_headers,
         json={
-            "full_name": "Updated Employee",
             "email": "updated.employee@test.local",
             "date_of_birth": "1994-06-15",
             "blood_group": "A+",
+            "marital_status": "Married",
             "residential_address": "10 Main Street",
         },
     )
     check("employee updates permitted personal fields", response.status_code == 200)
+    check("employee name remains read-only in self profile", response.get_json()["user"]["full_name"] == "Employee")
+    check("marital status persists in profile", response.get_json()["profile"]["marital_status"] == "Married")
+    invalid_marital_response = client.patch(
+        "/api/profile/me",
+        headers=employee_headers,
+        json={"marital_status": "Unknown"},
+    )
+    check("unsupported marital status is rejected", invalid_marital_response.status_code == 400)
+    check("invalid marital status leaves saved value unchanged", db.session.get(User, employee.id).marital_status == "Married")
+    clear_marital_response = client.patch(
+        "/api/profile/me",
+        headers=employee_headers,
+        json={"marital_status": ""},
+    )
+    check(
+        "empty marital status clears to not provided",
+        clear_marital_response.status_code == 200
+        and clear_marital_response.get_json()["profile"]["marital_status"] is None,
+    )
     check("updated profile fields persisted", response.get_json()["profile"]["date_of_birth"] == "1994-06-15")
     check("blood group is optional and persists", response.get_json()["profile"]["blood_group"] == "A+")
     response = client.patch(
@@ -90,12 +186,14 @@ with app.app_context():
             "pan": "abcde1234f",
             "bank_account_name": "Employee Name",
             "bank_account_number": "001234567890",
+            "ifsc_code": "hdfc0123456",
         },
     )
     check("employee can save location, PAN and bank details", response.status_code == 200)
     profile = response.get_json()["profile"]
     check("PAN is normalized and profile fields persist", profile["pan"] == "ABCDE1234F" and profile["location"] == "Bengaluru")
     check("bank account fields persist as strings", profile["bank_account_name"] == "Employee Name" and profile["bank_account_number"] == "001234567890")
+    check("IFSC is normalized and persisted", profile["ifsc_code"] == "HDFC0123456")
     response = client.patch(
         "/api/profile/me",
         headers=employee_headers,
@@ -103,11 +201,39 @@ with app.app_context():
     )
     check("invalid PAN is rejected", response.status_code == 400)
     response = client.patch(
+        "/api/profile/me",
+        headers=employee_headers,
+        json={"ifsc_code": "HDFC1234567"},
+    )
+    check("invalid IFSC format is rejected", response.status_code == 400)
+    check("invalid IFSC leaves saved value unchanged", db.session.get(User, employee.id).ifsc_code == "HDFC0123456")
+    response = client.patch(
+        "/api/profile/me",
+        headers=employee_headers,
+        json={"ifsc_code": ""},
+    )
+    check("empty IFSC can be cleared", response.status_code == 200 and response.get_json()["profile"]["ifsc_code"] is None)
+    response = client.patch(
         f"/api/employees/{employee.id}/profile",
         headers=manager_headers,
         json={"phone": "+1 555 0101"},
     )
     check("direct manager can update a report's personal contact information", response.status_code == 200)
+    response = client.patch(
+        f"/api/employees/{employee.id}/profile",
+        headers=employee_headers,
+        json={"full_name": "Self Renamed"},
+    )
+    check("employee cannot rename self through employee profile endpoint", response.status_code == 403)
+    response = client.patch(
+        f"/api/employees/{employee.id}/profile",
+        headers=hr_headers,
+        json={"full_name": "HR Managed Name"},
+    )
+    check(
+        "HR retains permission to manage employee name",
+        response.status_code == 200 and response.get_json()["user"]["full_name"] == "HR Managed Name",
+    )
     response = client.get(
         f"/api/employees/{employee.id}/profile",
         headers=outsider_headers,
@@ -232,7 +358,7 @@ with app.app_context():
     check("HR UAN validation requires 12 digits", response.status_code == 400)
     response = client.get(f"/api/employees/{employee.id}", headers=employee_headers)
     check("UAN is not exposed in general employee serialization", "uan" not in response.get_json())
-    check("bank and PAN details are not exposed in general employee serialization", not {"bank_account_name", "bank_account_number", "pan", "location"}.intersection(response.get_json()))
+    check("bank, PAN and IFSC details are not exposed in general employee serialization", not {"bank_account_name", "bank_account_number", "ifsc_code", "pan", "location"}.intersection(response.get_json()))
 
     pdf_content = b"%PDF-1.4\n% employee document\n"
     response = client.post(

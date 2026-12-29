@@ -314,12 +314,7 @@ export default function DayDetailModal({ day, person, manager, onClose, onChange
 
         <div
           className="form-actions attendance-day-detail-actions"
-          style={{ marginTop: 18, flexWrap: "wrap" }}
         >
-          <button className="btn btn-outline" onClick={onClose}>
-            Close
-          </button>
-
           {!manager && pastOrToday && !sunday && !regularized && !pending && !day.holiday && (
             <button
               className="btn btn-primary"
@@ -358,6 +353,10 @@ export default function DayDetailModal({ day, person, manager, onClose, onChange
               Edit Attendance
             </button>
           )}
+
+          <button className="btn btn-outline attendance-day-detail-close" onClick={onClose}>
+            Close
+          </button>
         </div>
 
         {quotaError && !manager && (

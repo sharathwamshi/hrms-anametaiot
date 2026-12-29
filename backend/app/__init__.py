@@ -22,6 +22,16 @@ def create_app(config_class=Config):
                     "ALTER TABLE users ADD COLUMN blood_group VARCHAR(10) NULL"
                 ))
                 db.session.commit()
+            if "marital_status" not in user_columns:
+                db.session.execute(text(
+                    "ALTER TABLE users ADD COLUMN marital_status VARCHAR(30) NULL"
+                ))
+                db.session.commit()
+            if "ifsc_code" not in user_columns:
+                db.session.execute(text(
+                    "ALTER TABLE users ADD COLUMN ifsc_code VARCHAR(11) NULL"
+                ))
+                db.session.commit()
     jwt.init_app(app)
     bcrypt.init_app(app)
     cors.init_app(

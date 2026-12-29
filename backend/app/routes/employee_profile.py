@@ -1,9 +1,15 @@
+import io
+import os
 import re
+import uuid
+import warnings
 from datetime import date, datetime
 
-from flask import Blueprint, jsonify, request
+from flask import Blueprint, current_app, jsonify, request, send_from_directory
 from flask_jwt_extended import get_jwt, get_jwt_identity, jwt_required
-from sqlalchemy.exc import IntegrityError
+from PIL import Image, ImageOps, UnidentifiedImageError
+from sqlalchemy.exc import IntegrityError, SQLAlchemyError
+from werkzeug.utils import secure_filename
 
 from app.extensions import db
 from app.models import EmployeeEmergencyCommunication, EmployeeFamilyMember, User
@@ -19,6 +25,7 @@ PROFILE_FIELDS = {
     "date_of_birth": (None, True),
     "gender": (30, True),
     "blood_group": (10, True),
+    "marital_status": (30, True),
     "residential_address": (2000, True),
     "permanent_address": (2000, True),
     "emergency_contact_name": (150, True),
@@ -28,6 +35,7 @@ PROFILE_FIELDS = {
     "pan": (10, True),
     "bank_account_name": (150, True),
     "bank_account_number": (40, True),
+    "ifsc_code": (11, True),
 }
 FAMILY_FIELDS = {
     "name": (150, False),
@@ -38,6 +46,14 @@ FAMILY_FIELDS = {
     "notes": (500, True),
 }
 COMMUNICATION_METHODS = {"phone", "sms", "email", "other"}
+MARITAL_STATUSES = {"Single", "Married", "Separated", "Divorced", "Widowed"}
+PROFILE_PHOTO_FORMATS = {
+    ".png": ("PNG", {"image/png"}),
+    ".jpg": ("JPEG", {"image/jpeg", "image/jpg"}),
+    ".jpeg": ("JPEG", {"image/jpeg", "image/jpg"}),
+    ".webp": ("WEBP", {"image/webp"}),
+}
+PROFILE_PHOTO_URL = re.compile(r"^/employees/(\d+)/profile-photo/([a-f0-9]{32})$")
 
 
 def _json_object():
@@ -123,6 +139,17 @@ def _validate_profile(payload):
             continue
         if field == "date_of_birth":
             values[field] = _date(payload[field], "Date of birth")
+        elif field == "marital_status":
+            value = _text(payload[field], "Marital status", limit, optional)
+            if value and value not in MARITAL_STATUSES:
+                raise ValueError("Choose a valid marital status.")
+            values[field] = value
+        elif field == "ifsc_code":
+            value = _text(payload[field], "IFSC code", limit, optional)
+            value = value.upper() if value else value
+            if value and not re.fullmatch(r"[A-Z]{4}0[A-Z0-9]{6}", value):
+                raise ValueError("Enter a valid 11-character IFSC code.")
+            values[field] = value
         else:
             value = _text(payload[field], field.replace("_", " ").title(), limit, optional)
             if field == "email" and value and not re.fullmatch(r"[^@\s]+@[^@\s]+\.[^@\s]+", value):
@@ -139,6 +166,35 @@ def _validate_profile(payload):
     return values
 
 
+def _deny_self_name_edit(user, payload):
+    actor_id = int(get_jwt_identity())
+    role = get_jwt().get("role")
+    if (
+        "full_name" in payload
+        and user.id == actor_id
+        and role not in (HR_OPERATIONS, SUPER_ADMIN)
+    ):
+        return jsonify({"message": "Your name is managed by HR and cannot be changed from My Profile."}), 403
+    return None
+
+
+def _remove_profile_photo(user_id, avatar_url):
+    match = PROFILE_PHOTO_URL.fullmatch(avatar_url or "")
+    if not match or int(match.group(1)) != user_id:
+        return
+    path = os.path.join(
+        current_app.config["PROFILE_PHOTO_FOLDER"],
+        str(user_id),
+        f"{match.group(2)}.webp",
+    )
+    try:
+        os.remove(path)
+    except FileNotFoundError:
+        pass
+    except OSError:
+        current_app.logger.exception("Could not remove the replaced profile photo.")
+
+
 @bp.get("/profile/me")
 @jwt_required()
 def get_my_profile():
@@ -153,6 +209,9 @@ def update_my_profile():
     payload = _json_object()
     if payload is None:
         return jsonify({"message": "Profile data must be a JSON object."}), 400
+    denied = _deny_self_name_edit(user, payload)
+    if denied:
+        return denied
     try:
         values = _validate_profile(payload)
     except ValueError as exc:
@@ -177,6 +236,104 @@ def update_my_profile():
     })
 
 
+@bp.post("/profile/me/photo")
+@jwt_required()
+def upload_my_profile_photo():
+    user = User.query.get_or_404(int(get_jwt_identity()))
+    upload = request.files.get("photo")
+    if upload is None or not upload.filename:
+        return jsonify({"message": "Choose a profile photo to upload."}), 400
+
+    extension = os.path.splitext(secure_filename(upload.filename))[1].lower()
+    expected_format = PROFILE_PHOTO_FORMATS.get(extension)
+    if not expected_format:
+        return jsonify({"message": "Choose a PNG, JPG, JPEG, or WEBP image."}), 400
+    expected_image_format, expected_mime_types = expected_format
+    mime_type = (upload.mimetype or "").lower()
+    if mime_type and mime_type not in expected_mime_types:
+        return jsonify({"message": "The selected file type does not match its extension."}), 400
+
+    limit = current_app.config["MAX_PROFILE_PHOTO_BYTES"]
+    content = upload.stream.read(limit + 1)
+    if not content:
+        return jsonify({"message": "The selected image is empty."}), 400
+    if len(content) > limit:
+        return jsonify({"message": f"Profile photos must be {limit // (1024 * 1024)} MB or smaller."}), 400
+
+    try:
+        with warnings.catch_warnings():
+            warnings.simplefilter("error", Image.DecompressionBombWarning)
+            with Image.open(io.BytesIO(content)) as image:
+                if image.format != expected_image_format:
+                    return jsonify({"message": "The image content does not match its file type."}), 400
+                if image.width * image.height > 25_000_000 or getattr(image, "n_frames", 1) != 1:
+                    return jsonify({"message": "Choose a still image with no more than 25 megapixels."}), 400
+                image.verify()
+            with Image.open(io.BytesIO(content)) as image:
+                image = ImageOps.exif_transpose(image)
+                image.thumbnail((1200, 1200))
+                has_alpha = image.mode in ("RGBA", "LA") or "transparency" in image.info
+                normalized = image.convert("RGBA" if has_alpha else "RGB")
+                output = io.BytesIO()
+                normalized.save(output, format="WEBP", quality=85, method=6)
+    except (UnidentifiedImageError, OSError, Image.DecompressionBombError, Image.DecompressionBombWarning, ValueError):
+        return jsonify({"message": "Upload a valid PNG, JPG, JPEG, or WEBP image."}), 400
+
+    photo_id = uuid.uuid4().hex
+    photo_path = os.path.join(
+        current_app.config["PROFILE_PHOTO_FOLDER"],
+        str(user.id),
+        f"{photo_id}.webp",
+    )
+    try:
+        os.makedirs(os.path.dirname(photo_path), exist_ok=True)
+        with open(photo_path, "xb") as stored:
+            stored.write(output.getvalue())
+    except OSError:
+        current_app.logger.exception("Could not store the uploaded profile photo.")
+        return jsonify({"message": "Could not save your profile photo."}), 500
+
+    old_avatar_url = user.avatar_url
+    user.avatar_url = f"/employees/{user.id}/profile-photo/{photo_id}"
+    try:
+        db.session.commit()
+    except SQLAlchemyError:
+        db.session.rollback()
+        try:
+            os.remove(photo_path)
+        except OSError:
+            current_app.logger.exception("Could not remove a profile photo after the database update failed.")
+        current_app.logger.exception("Could not update the employee profile photo.")
+        return jsonify({"message": "Could not update your profile photo."}), 500
+
+    _remove_profile_photo(user.id, old_avatar_url)
+    return jsonify({"message": "Profile photo updated successfully.", "user": user.to_dict()})
+
+
+@bp.get("/employees/<int:employee_id>/profile-photo/<photo_id>")
+@jwt_required()
+def get_employee_profile_photo(employee_id, photo_id):
+    user = User.query.get_or_404(employee_id)
+    denied = _authorize_profile(user.id)
+    if denied:
+        return denied
+    if not re.fullmatch(r"[a-f0-9]{32}", photo_id):
+        return jsonify({"message": "Profile photo not found."}), 404
+    if user.avatar_url != f"/employees/{user.id}/profile-photo/{photo_id}":
+        return jsonify({"message": "Profile photo not found."}), 404
+
+    storage_key = f"{user.id}/{photo_id}.webp"
+    response = send_from_directory(
+        current_app.config["PROFILE_PHOTO_FOLDER"],
+        storage_key,
+        mimetype="image/webp",
+        conditional=False,
+    )
+    response.headers["Cache-Control"] = "private, no-store"
+    response.headers["X-Content-Type-Options"] = "nosniff"
+    return response
+
+
 @bp.get("/employees/<int:employee_id>/profile")
 @jwt_required()
 def get_employee_profile(employee_id):
@@ -197,6 +354,9 @@ def update_employee_profile(employee_id):
     payload = _json_object()
     if payload is None:
         return jsonify({"message": "Profile data must be a JSON object."}), 400
+    denied = _deny_self_name_edit(user, payload)
+    if denied:
+        return denied
     try:
         values = _validate_profile(payload)
     except ValueError as exc:

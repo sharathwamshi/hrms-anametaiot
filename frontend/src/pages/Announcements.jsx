@@ -8,6 +8,7 @@ import AnnouncementImageViewer from "../components/AnnouncementImageViewer";
 import AnnouncementImageThumbnail from "../components/AnnouncementImageThumbnail";
 import PollsPanel from "../components/PollsPanel";
 import { useAuth } from "../context/AuthContext";
+import EmployeeAvatar from "../components/EmployeeAvatar";
 import { ROLES } from "../config/roles";
 import {
   audienceCount,
@@ -451,9 +452,11 @@ export default function Announcements() {
                           <div className="announcement-birthday-people">
                             {announcement.employees.map((employee) => (
                               <div className="announcement-birthday-person" key={employee.id}>
-                                {employee.avatar_url
-                                  ? <img src={employee.avatar_url} alt="" />
-                                  : <span className="announcement-avatar-fallback" aria-hidden="true">{employee.name.slice(0, 1)}</span>}
+                                <EmployeeAvatar
+                                  src={employee.avatar_url}
+                                  alt=""
+                                  fallback={<span className="announcement-avatar-fallback" aria-hidden="true">{employee.name.slice(0, 1)}</span>}
+                                />
                                 <span>
                                   <strong>{employee.name}</strong>
                                   {employee.designation && <small>{employee.designation}</small>}
